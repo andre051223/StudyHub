@@ -29,7 +29,7 @@ import type { Task, Subtask } from '@/lib/types';
  * Las operaciones puramente optimistas y de una sola fila (marcar completada)
  * siguen yendo directas desde el cliente: son cambios de estado sin reglas.
  * Reordenar, en cambio, escribe todo un cuadrante y sí pasa por aquí
- * (`reorderTasksAction`). Ver §5 de markdown/Context.md.
+ * (`reorderTasksAction`). Ver §5 de markdown/Claude.md.
  */
 
 export async function createTaskAction(

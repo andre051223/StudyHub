@@ -352,8 +352,10 @@ export function TimerProvider({ initialPomodoro, children }: Props) {
     try {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const pip: Window = await (window as any).documentPictureInPicture.requestWindow({
+        // Lo justo para una fila: punto + fase/reloj a la izquierda, botones a
+        // la derecha. Las etiquetas largas se recortan con puntos suspensivos.
         width: 280,
-        height: 200,
+        height: 64,
         disallowReturnToOpener: false,
       });
 
@@ -362,7 +364,16 @@ export function TimerProvider({ initialPomodoro, children }: Props) {
       // contenido escale al redimensionar la ventana.
       const theme = document.documentElement.dataset.theme ?? 'light';
       const root = getComputedStyle(document.documentElement);
-      const vars = ['--color-surface', '--color-text', '--color-text-soft', '--color-gray-border']
+      const vars = [
+        '--color-surface',
+        '--color-text',
+        '--color-text-soft',
+        '--color-gray-border',
+        '--color-gray-light',
+        '--color-gray-mid',
+        '--color-primary',
+        '--color-primary-dark',
+      ]
         .map((v) => `${v}: ${root.getPropertyValue(v).trim()};`)
         .join(' ');
       const style = pip.document.createElement('style');
@@ -771,13 +782,14 @@ export function TimerProvider({ initialPomodoro, children }: Props) {
               phaseLabel={phaseLabel}
               isRunning={state.isRunning}
               isPaused={state.isPaused}
+              isRest={state.mode === 'pomodoro' && state.phase !== 'focus'}
+              awaitingBreak={awaitingBreak}
+              awaitingFocus={awaitingFocus}
               onPause={stable.pause}
               onResume={stable.resume}
               onStop={stable.stop}
               onStart={stable.start}
-              startLabel={awaitingBreak ? 'Descansar' : 'Iniciar'}
-              onSkip={awaitingBreak ? stable.skipBreak : undefined}
-              skipLabel="Saltar"
+              onSkip={stable.skipBreak}
             />,
             pipWindow.document.body
           )}
