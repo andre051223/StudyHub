@@ -1,6 +1,6 @@
 import { SupabaseClient } from '@supabase/supabase-js';
 import type { StudySession, StudyMode, FocusRating } from '@/lib/types';
-import { summarize, type StatsSession } from '@/lib/stats';
+import { FIRST_STATS_YEAR, summarize, type StatsSession } from '@/lib/stats';
 import { BaseModel } from './BaseModel';
 
 /** Límites del selector de duración del temporizador (modo `simple`). */
@@ -258,6 +258,10 @@ export class SessionModel extends BaseModel {
     const from = new Date();
     from.setDate(from.getDate() - days);
     from.setHours(0, 0, 0, 0);
+    // El filtro «Año» deja consultar cualquier año desde FIRST_STATS_YEAR, así
+    // que la ventana nunca empieza después del 1 de enero de ese año.
+    const firstYearStart = new Date(FIRST_STATS_YEAR, 0, 1);
+    if (firstYearStart < from) from.setTime(firstYearStart.getTime());
 
     const { data, error } = await this.supabase
       .from('study_sessions')

@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
+  availableYears,
   localDayKey,
   startOfLocalDay,
   startOfLocalWeek,
@@ -372,6 +373,20 @@ describe('rangeStart', () => {
   it('«mes» arranca el día 1, no treinta días atrás', () => {
     expect(rangeStart('month', now)).toEqual(new Date(2026, 7, 1, 0, 0, 0, 0));
   });
+
+  it('«año» arranca el 1 de enero', () => {
+    expect(rangeStart('year', now)).toEqual(new Date(2026, 0, 1, 0, 0, 0, 0));
+  });
+});
+
+describe('availableYears', () => {
+  it('empieza en 2026 aunque el reloj diga un año anterior', () => {
+    expect(availableYears(new Date(2025, 5, 1))).toEqual([2026]);
+  });
+
+  it('lista del año en curso hacia atrás hasta 2026', () => {
+    expect(availableYears(new Date(2028, 2, 1))).toEqual([2028, 2027, 2026]);
+  });
 });
 
 describe('categoryBreakdown', () => {
@@ -419,6 +434,18 @@ describe('categoryBreakdown', () => {
       new Date(2026, 7, 1)
     );
     expect(rows).toEqual([{ name: 'Cálculo', color: '#67b31f', minutes: 30, share: 100 }]);
+  });
+
+  it('respeta el límite exclusivo `to` para acotar un año completo', () => {
+    const rows = categoryBreakdown(
+      [
+        session({ y: 2026, m: 12, d: 31 }, 30, { category: calculo }),
+        session({ y: 2027, m: 1, d: 1 }, 90, { category: calculo }),
+      ],
+      new Date(2026, 0, 1),
+      new Date(2027, 0, 1)
+    );
+    expect(rows.map((r) => [r.name, r.minutes])).toEqual([['Cálculo', 30]]);
   });
 
   it('calcula el porcentaje sobre segundos, no sobre los minutos ya redondeados', () => {

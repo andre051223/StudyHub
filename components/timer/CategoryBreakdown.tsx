@@ -3,8 +3,10 @@
 import { useMemo, useState } from 'react';
 import { ArrowDown, ArrowUp, Minus, PieChart, TrendingDown, TrendingUp } from 'lucide-react';
 import {
+  availableYears,
   categoryBreakdown,
   comparePeriods,
+  FIRST_STATS_YEAR,
   formatMinutes,
   rangeStart,
   RANGE_LABELS,
@@ -23,13 +25,14 @@ interface Props {
 type SortKey = 'time' | 'name';
 type SortDir = 'asc' | 'desc';
 
-const RANGES: StatsRange[] = ['day', 'week', 'month'];
+const RANGES: StatsRange[] = ['day', 'week', 'month', 'year'];
 
 /** Etiqueta del botón del filtro; el título ya dice de qué periodo se habla. */
 const RANGE_BUTTON_LABELS: Record<StatsRange, string> = {
   day: 'Día',
   week: 'Semana',
   month: 'Mes',
+  year: 'Año',
 };
 
 function sortRows(rows: CategoryShare[], key: SortKey, dir: SortDir): CategoryShare[] {
@@ -86,6 +89,7 @@ const PREVIOUS_LABELS: Record<StatsRange, string> = {
   day: 'ayer a esta hora',
   week: 'la semana pasada a estas alturas',
   month: 'el mes pasado a estas alturas',
+  year: 'el año pasado a estas alturas',
 };
 
 /**
@@ -152,13 +156,27 @@ export function CategoryBreakdown({ sessions }: Props) {
   const [sortKey, setSortKey] = useState<SortKey>('time');
   const [sortDir, setSortDir] = useState<SortDir>('desc');
 
+  const years = useMemo(() => availableYears(), []);
+  const [year, setYear] = useState<number>(years[0]);
+  const isCurrentYear = year === new Date().getFullYear();
+
+  // El rango «Año» no sale de `rangeStart`: se puede elegir un año pasado, y
+  // entonces hace falta también el límite superior (1 de enero del siguiente).
   const rows = useMemo(
-    () => categoryBreakdown(sessions, rangeStart(range)),
-    [sessions, range]
+    () =>
+      range === 'year'
+        ? categoryBreakdown(sessions, new Date(year, 0, 1), new Date(year + 1, 0, 1))
+        : categoryBreakdown(sessions, rangeStart(range)),
+    [sessions, range, year]
   );
 
   const sorted = useMemo(() => sortRows(rows, sortKey, sortDir), [rows, sortKey, sortDir]);
   const comparison = useMemo(() => comparePeriods(sessions, range), [sessions, range]);
+
+  // La comparación «a estas alturas» solo tiene sentido para el año en curso,
+  // y no para el primero: antes de FIRST_STATS_YEAR no hay registros.
+  const showDelta = range !== 'year' || (isCurrentYear && year > FIRST_STATS_YEAR);
+  const periodLabel = range === 'year' ? String(year) : RANGE_LABELS[range].toLowerCase();
 
   // El total se suma sobre las filas visibles y no sobre el rango completo: si
   // se fijara en 100 % / el total real, no cuadraría con la columna cuando hay
@@ -188,31 +206,48 @@ export function CategoryBreakdown({ sessions }: Props) {
       <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
         <div>
           <h3 className="heading-section text-[var(--color-text)]">
-            Tiempo por categoría · {RANGE_LABELS[range].toLowerCase()}
+            Tiempo por categoría · {periodLabel}
           </h3>
-          <PeriodDelta range={range} comparison={comparison} />
+          {showDelta && <PeriodDelta range={range} comparison={comparison} />}
         </div>
 
-        <div
-          role="group"
-          aria-label="Periodo del desglose"
-          className="flex items-center gap-1 p-1 rounded-lg bg-[var(--color-gray-light)]"
-        >
-          {RANGES.map((r) => (
-            <button
-              key={r}
-              type="button"
-              onClick={() => setRange(r)}
-              aria-pressed={range === r}
-              className={`px-3 py-1 text-xs font-medium rounded-md transition-colors ${
-                range === r
-                  ? 'bg-[var(--color-surface)] text-[var(--color-text)] shadow-sm'
-                  : 'text-[var(--color-text-soft)] hover:text-[var(--color-text)]'
-              }`}
+        <div className="flex flex-wrap items-center gap-2">
+          {range === 'year' && (
+            <select
+              value={year}
+              onChange={(e) => setYear(Number(e.target.value))}
+              aria-label="Año del desglose"
+              className="px-2 py-1.5 text-xs font-medium rounded-lg bg-[var(--color-gray-light)] text-[var(--color-text)] border-0"
             >
-              {RANGE_BUTTON_LABELS[r]}
-            </button>
-          ))}
+              {years.map((y) => (
+                <option key={y} value={y}>
+                  {y}
+                </option>
+              ))}
+            </select>
+          )}
+
+          <div
+            role="group"
+            aria-label="Periodo del desglose"
+            className="flex items-center gap-1 p-1 rounded-lg bg-[var(--color-gray-light)]"
+          >
+            {RANGES.map((r) => (
+              <button
+                key={r}
+                type="button"
+                onClick={() => setRange(r)}
+                aria-pressed={range === r}
+                className={`px-3 py-1 text-xs font-medium rounded-md transition-colors ${
+                  range === r
+                    ? 'bg-[var(--color-surface)] text-[var(--color-text)] shadow-sm'
+                    : 'text-[var(--color-text-soft)] hover:text-[var(--color-text)]'
+                }`}
+              >
+                {RANGE_BUTTON_LABELS[r]}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
@@ -226,7 +261,7 @@ export function CategoryBreakdown({ sessions }: Props) {
         <div className="overflow-x-auto">
           <table className="w-full text-sm border-collapse">
             <caption className="sr-only">
-              Tiempo de estudio por categoría, {RANGE_LABELS[range].toLowerCase()}, ordenado
+              Tiempo de estudio por categoría, {periodLabel}, ordenado
               de mayor a menor.
             </caption>
             <thead>

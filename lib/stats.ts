@@ -237,6 +237,25 @@ export function startOfLocalMonth(now: Date = new Date()): Date {
   return new Date(now.getFullYear(), now.getMonth(), 1);
 }
 
+/** 1 de enero del año en curso, en hora local. */
+export function startOfLocalYear(now: Date = new Date()): Date {
+  return new Date(now.getFullYear(), 0, 1);
+}
+
+/**
+ * Primer año que se ofrece en el filtro «Año». Es el año en que StudyHub
+ * empezó a registrar sesiones: antes no hay datos que mostrar.
+ */
+export const FIRST_STATS_YEAR = 2026;
+
+/** Años seleccionables en el filtro, del más reciente al más antiguo. */
+export function availableYears(now: Date = new Date()): number[] {
+  const current = Math.max(now.getFullYear(), FIRST_STATS_YEAR);
+  const years: number[] = [];
+  for (let y = current; y >= FIRST_STATS_YEAR; y--) years.push(y);
+  return years;
+}
+
 /**
  * Ventana temporal del desglose por categoría.
  *
@@ -246,7 +265,7 @@ export function startOfLocalMonth(now: Date = new Date()): Date {
  * (`minutesSinceMonday`). Un rango deslizante daría, para el mismo día, un
  * total distinto al que muestra la meta semanal.
  */
-export type StatsRange = 'day' | 'week' | 'month';
+export type StatsRange = 'day' | 'week' | 'month' | 'year';
 
 /** Inicio (inclusive) del rango, en hora local. */
 export function rangeStart(range: StatsRange, now: Date = new Date()): Date {
@@ -257,6 +276,8 @@ export function rangeStart(range: StatsRange, now: Date = new Date()): Date {
       return startOfLocalWeek(now);
     case 'month':
       return startOfLocalMonth(now);
+    case 'year':
+      return startOfLocalYear(now);
   }
 }
 
@@ -265,6 +286,7 @@ export const RANGE_LABELS: Record<StatsRange, string> = {
   day: 'Hoy',
   week: 'Esta semana',
   month: 'Este mes',
+  year: 'Este año',
 };
 
 /** Nombre con el que se agrupan las sesiones sin categoría asignada. */
@@ -295,14 +317,19 @@ export interface CategoryShare extends CategoryTotal {
  */
 export function categoryBreakdown(
   sessions: StatsSession[],
-  from?: Date
+  from?: Date,
+  to?: Date
 ): CategoryShare[] {
   const fromMs = from?.getTime();
+  const toMs = to?.getTime();
   const byName = new Map<string, { color: string; seconds: number }>();
   let totalInRange = 0;
 
   for (const s of sessions) {
-    if (fromMs !== undefined && new Date(s.started_at).getTime() < fromMs) continue;
+    const t = new Date(s.started_at).getTime();
+    if (fromMs !== undefined && t < fromMs) continue;
+    // `to` es exclusivo: permite acotar el desglose a un año pasado completo.
+    if (toMs !== undefined && t >= toMs) continue;
 
     const category = categoryOf(s);
     const name = category?.name ?? UNCATEGORIZED_LABEL;
@@ -392,6 +419,8 @@ export function previousRangeStart(range: StatsRange, now: Date = new Date()): D
     }
     case 'month':
       return new Date(start.getFullYear(), start.getMonth() - 1, 1);
+    case 'year':
+      return new Date(start.getFullYear() - 1, 0, 1);
   }
 }
 
