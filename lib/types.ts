@@ -276,17 +276,78 @@ export interface InkStroke {
   points: number[];
 }
 
-/** Objeto insertado en la página: forma o gráfica (Fase 6). */
-export interface CanvasObject {
+export type ShapeKind =
+  | 'line'
+  | 'arrow'
+  | 'rect'
+  | 'rounded-rect'
+  | 'ellipse'
+  | 'triangle'
+  | 'diamond'
+  | 'star'
+  | 'callout';
+
+export type LineStyle = 'solid' | 'dashed' | 'dotted';
+
+export interface ShapeData {
+  kind: ShapeKind;
+  stroke: string;
+  /** null = sin relleno. */
+  fill: string | null;
+  strokeWidth: number;
+  lineStyle: LineStyle;
+  /** Texto interior (vacío si no tiene). */
+  text: string;
+  textColor: string;
+}
+
+export type ChartType = 'bar' | 'line' | 'pie';
+
+export interface ChartData {
+  chartType: ChartType;
+  title: string;
+  /** Series (1 a 3): nombre y color. La circular usa solo la primera. */
+  series: { name: string; color: string }[];
+  /** Filas de la tabla (hasta 12): etiqueta y un valor por serie. */
+  rows: { label: string; values: number[] }[];
+  showLegend: boolean;
+}
+
+export interface CartesianData {
+  xMin: number;
+  xMax: number;
+  yMin: number;
+  yMax: number;
+  /** Separación de la cuadrícula en unidades de cada eje. */
+  xStep: number;
+  yStep: number;
+  showGrid: boolean;
+  /** Funciones y = f(x) dibujadas sobre el plano (0 a 4). */
+  functions: { expression: string; color: string }[];
+}
+
+interface CanvasObjectBase {
   id: string;
-  type: string;
+  /** Caja sin rotar, en coordenadas lógicas de la página. */
   x: number;
   y: number;
   width: number;
   height: number;
+  /** Grados, en sentido horario, alrededor del centro de la caja. */
   rotation: number;
-  data: Record<string, unknown>;
 }
+
+/**
+ * Objeto insertado en la página (Fase 6), guardado en `note_canvas.objects`.
+ * Las líneas y flechas tienen `height = 0`: son un segmento horizontal de
+ * longitud `width` girado `rotation` grados.
+ */
+export type CanvasObject =
+  | (CanvasObjectBase & { type: 'shape'; data: ShapeData })
+  | (CanvasObjectBase & { type: 'chart'; data: ChartData })
+  | (CanvasObjectBase & { type: 'cartesian'; data: CartesianData });
+
+export type CanvasObjectType = CanvasObject['type'];
 
 /** Tinta y objetos de una página, separados de `notes` (migración 011). */
 export interface NoteCanvas {

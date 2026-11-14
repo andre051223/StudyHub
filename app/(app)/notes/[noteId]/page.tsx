@@ -1,3 +1,4 @@
+import type { Viewport } from 'next';
 import { createClient, getCurrentUser } from '@/lib/supabase/server';
 import { notFound } from 'next/navigation';
 import { NoteEditor, type MoveTarget } from '@/components/notes/NoteEditor';
@@ -6,6 +7,15 @@ import { uuid } from '@/lib/api/schemas';
 interface Props {
   params: Promise<{ noteId: string }>;
 }
+
+/**
+ * Con el teclado en pantalla abierto, la ventana se encoge en vez de quedar
+ * tapada: así la cinta fijada abajo sigue visible sobre el teclado (Chrome
+ * para Android, por defecto, solo redimensiona la vista visual).
+ */
+export const viewport: Viewport = {
+  interactiveWidget: 'resizes-content',
+};
 
 /**
  * Editor de una página. Además de la página trae su sección y su cuaderno

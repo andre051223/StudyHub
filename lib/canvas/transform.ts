@@ -1,0 +1,171 @@
+import type { CanvasObject } from '../types';
+import type { Box } from '../ink/geometry';
+import { pointInPolygon } from '../ink/geometry';
+import { round1 } from '../ink/points';
+import { MIN_OBJECT_SIZE, isLine } from './objects';
+
+/**
+ * Geometría de los objetos de la página: rotación alrededor del centro,
+ * redimensionado desde los controladores, extremos de las líneas y cajas
+ * delimitadoras. Funciones puras; se prueban en `canvas.test.ts`.
+ *
+ * Un objeto es una caja sin rotar (x, y, width, height) girada `rotation`
+ * grados en sentido horario alrededor de su centro.
+ */
+
+export interface Point {
+  x: number;
+  y: number;
+}
+
+/** Controladores de redimensionado: esquinas y lados. */
+export type Handle = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w';
+
+export const HANDLE_SIGNS: Record<Handle, [number, number]> = {
+  nw: [-1, -1],
+  n: [0, -1],
+  ne: [1, -1],
+  e: [1, 0],
+  se: [1, 1],
+  s: [0, 1],
+  sw: [-1, 1],
+  w: [-1, 0],
+};
+
+const RAD = Math.PI / 180;
+
+export function objectCenter(o: Pick<CanvasObject, 'x' | 'y' | 'width' | 'height'>): Point {
+  return { x: o.x + o.width / 2, y: o.y + o.height / 2 };
+}
+
+/** Gira `p` alrededor de `c` `deg` grados (horario, con y hacia abajo). */
+export function rotatePoint(p: Point, c: Point, deg: number): Point {
+  if (!deg) return { x: p.x, y: p.y };
+  const cos = Math.cos(deg * RAD);
+  const sin = Math.sin(deg * RAD);
+  const dx = p.x - c.x;
+  const dy = p.y - c.y;
+  return { x: c.x + dx * cos - dy * sin, y: c.y + dx * sin + dy * cos };
+}
+
+/** Ángulo en (−180, 180]. */
+export function normalizeRotation(deg: number): number {
+  let r = deg % 360;
+  if (r > 180) r -= 360;
+  if (r <= -180) r += 360;
+  return Math.round(r * 10) / 10;
+}
+
+/** Las cuatro esquinas en coordenadas de la página (nw, ne, se, sw). */
+export function objectCorners(o: CanvasObject): Point[] {
+  const c = objectCenter(o);
+  return [
+    { x: o.x, y: o.y },
+    { x: o.x + o.width, y: o.y },
+    { x: o.x + o.width, y: o.y + o.height },
+    { x: o.x, y: o.y + o.height },
+  ].map((p) => rotatePoint(p, c, o.rotation));
+}
+
+/** Extremos de una línea o flecha (inicio, fin). */
+export function lineEndpoints(o: CanvasObject): [Point, Point] {
+  const c = objectCenter(o);
+  return [rotatePoint({ x: o.x, y: c.y }, c, o.rotation), rotatePoint({ x: o.x + o.width, y: c.y }, c, o.rotation)];
+}
+
+/** Caja de una línea a partir de sus dos extremos. */
+export function lineFromEndpoints(a: Point, b: Point) {
+  const length = Math.hypot(b.x - a.x, b.y - a.y);
+  const cx = (a.x + b.x) / 2;
+  const cy = (a.y + b.y) / 2;
+  return {
+    x: round1(cx - length / 2),
+    y: round1(cy),
+    width: round1(length),
+    height: 0,
+    rotation: normalizeRotation((Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI),
+  };
+}
+
+/** Caja delimitadora alineada a los ejes del objeto ya girado. */
+export function objectBounds(o: CanvasObject): Box {
+  const pts = isLine(o) ? lineEndpoints(o) : objectCorners(o);
+  const pad = o.type === 'shape' ? o.data.strokeWidth / 2 : 0;
+  return {
+    minX: Math.min(...pts.map((p) => p.x)) - pad,
+    minY: Math.min(...pts.map((p) => p.y)) - pad,
+    maxX: Math.max(...pts.map((p) => p.x)) + pad,
+    maxY: Math.max(...pts.map((p) => p.y)) + pad,
+  };
+}
+
+/**
+ * Nueva caja al arrastrar un controlador hasta `pointer`. El lado o la
+ * esquina opuesta queda fija en la página aunque el objeto esté girado.
+ * Con `keepAspect` (esquinas con Mayús, o gráficas circulares) conserva la
+ * proporción.
+ */
+export function resizeObject(
+  o: CanvasObject,
+  handle: Handle,
+  pointer: Point,
+  keepAspect = false,
+  min = MIN_OBJECT_SIZE
+): Pick<CanvasObject, 'x' | 'y' | 'width' | 'height'> {
+  const [hx, hy] = HANDLE_SIGNS[handle];
+  const c = objectCenter(o);
+  const anchor = rotatePoint({ x: c.x - (hx * o.width) / 2, y: c.y - (hy * o.height) / 2 }, c, o.rotation);
+  // Puntero en el marco del objeto (sin girar), relativo al ancla.
+  const local = rotatePoint(pointer, anchor, -o.rotation);
+  const dx = local.x - anchor.x;
+  const dy = local.y - anchor.y;
+  let width = hx !== 0 ? Math.max(min, hx * dx) : o.width;
+  let height = hy !== 0 ? Math.max(min, hy * dy) : o.height;
+  if (keepAspect && hx !== 0 && hy !== 0 && o.width > 0 && o.height > 0) {
+    const s = Math.max(width / o.width, height / o.height);
+    width = Math.max(min, o.width * s);
+    height = Math.max(min, o.height * s);
+  }
+  const center = rotatePoint({ x: anchor.x + (hx * width) / 2, y: anchor.y + (hy * height) / 2 }, anchor, o.rotation);
+  return { x: round1(center.x - width / 2), y: round1(center.y - height / 2), width: round1(width), height: round1(height) };
+}
+
+/**
+ * Rotación al arrastrar el controlador que está sobre el lado superior. Con
+ * `snap` va de 15 en 15 grados; sin él, se imanta a 0/90/180/270 a menos de
+ * 3 grados.
+ */
+export function rotationToward(o: CanvasObject, pointer: Point, snap = false): number {
+  const c = objectCenter(o);
+  const deg = (Math.atan2(pointer.y - c.y, pointer.x - c.x) * 180) / Math.PI + 90;
+  if (snap) return normalizeRotation(Math.round(deg / 15) * 15);
+  const right = Math.round(deg / 90) * 90;
+  return normalizeRotation(Math.abs(deg - right) < 3 ? right : deg);
+}
+
+export function translateObject<T extends CanvasObject>(o: T, dx: number, dy: number): T {
+  return { ...o, x: round1(o.x + dx), y: round1(o.y + dy) };
+}
+
+/**
+ * Escala uniforme alrededor de (ox, oy), como el lazo hace con la tinta. El
+ * grosor de borde de las formas escala con ellas, igual que el de los trazos.
+ */
+export function scaleObject<T extends CanvasObject>(o: T, s: number, ox: number, oy: number): T {
+  const c = objectCenter(o);
+  const nc = { x: ox + (c.x - ox) * s, y: oy + (c.y - oy) * s };
+  const width = o.width * s;
+  const height = o.height * s;
+  const next = { ...o, x: round1(nc.x - width / 2), y: round1(nc.y - height / 2), width: round1(width), height: round1(height) };
+  if (next.type === 'shape') {
+    return { ...next, data: { ...next.data, strokeWidth: round1(Math.min(24, Math.max(0.5, next.data.strokeWidth * s))) } } as T;
+  }
+  return next;
+}
+
+/** El lazo selecciona un objeto si encierra su centro. */
+export function objectInLasso(o: CanvasObject, polygon: number[]): boolean {
+  if (polygon.length < 6) return false;
+  const c = objectCenter(o);
+  return pointInPolygon(c.x, c.y, polygon);
+}

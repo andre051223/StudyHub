@@ -10,8 +10,11 @@
 // es obligatorio: el handler `activate` borra el caché anterior y así la
 // versión vieja de offline.html no se queda servida para siempre.
 //
+// v4: offline.html habla de cuadernos y páginas, y avisa de que la copia
+// guarda solo el texto (no la tinta, las formas ni las gráficas).
+//
 // Cambiar el nombre del caché hace que el handler `activate` borre el anterior.
-const CACHE = 'studyhub-v3';
+const CACHE = 'studyhub-v4';
 const OFFLINE_URL = '/offline.html';
 
 self.addEventListener('install', (event) => {

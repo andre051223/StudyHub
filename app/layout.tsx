@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import { Roboto } from 'next/font/google';
+import { Caveat, Roboto } from 'next/font/google';
 import { Toaster } from 'sonner';
 import { ServiceWorkerRegistrar } from '@/components/shared/ServiceWorkerRegistrar';
 import './globals.css';
@@ -8,6 +8,14 @@ const roboto = Roboto({
   variable: '--font-roboto',
   subsets: ['latin'],
   weight: ['300', '400', '500', '700'],
+});
+
+// Letra manuscrita del editor de páginas. Sin precarga: el navegador solo la
+// descarga cuando una página la usa.
+const caveat = Caveat({
+  variable: '--font-caveat',
+  subsets: ['latin'],
+  preload: false,
 });
 
 export const metadata: Metadata = {
@@ -31,7 +39,7 @@ export default function RootLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="es" className={`${roboto.variable} h-full`} suppressHydrationWarning>
+    <html lang="es" className={`${roboto.variable} ${caveat.variable} h-full`} suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
       </head>

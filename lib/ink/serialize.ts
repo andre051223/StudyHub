@@ -1,5 +1,6 @@
 import type { CanvasObject, InkStroke, InkTool } from '../types';
 import { DEFAULT_PAGE_HEIGHT } from './points';
+import { normalizeObjectList } from '../canvas/objects';
 
 /** A partir de aquí se sugiere dividir la página (Fase 4). */
 export const MAX_CANVAS_BYTES = 2 * 1024 * 1024;
@@ -43,18 +44,9 @@ export function normalizeStrokes(raw: unknown): InkStroke[] {
   return out;
 }
 
-/** Objetos (formas y gráficas, Fase 6). Por ahora solo se valida la forma base. */
+/** Objetos (formas y gráficas): validación completa en lib/canvas/objects.ts. */
 export function normalizeObjects(raw: unknown): CanvasObject[] {
-  if (!Array.isArray(raw)) return [];
-  return raw.filter(
-    (o): o is CanvasObject =>
-      !!o &&
-      typeof o === 'object' &&
-      typeof (o as CanvasObject).id === 'string' &&
-      typeof (o as CanvasObject).type === 'string' &&
-      isFiniteNumber((o as CanvasObject).x) &&
-      isFiniteNumber((o as CanvasObject).y)
-  );
+  return normalizeObjectList(raw);
 }
 
 export function normalizePageHeight(raw: unknown): number {

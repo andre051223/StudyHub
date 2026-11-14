@@ -215,6 +215,85 @@ select option {
   opacity: 0.4;
 }
 
+/* ── Formato de texto (Fase 5) ─────────────────────────────────────────
+   Interlineado: múltiplo del renglón, para que el texto siga cayendo sobre
+   las líneas del papel. Los títulos 1 y 2 ya ocupan dos renglones. */
+.note-page .ProseMirror [data-line-spacing] {
+  line-height: calc(var(--paper-line) * var(--line-spacing, 1));
+}
+
+.note-page .ProseMirror :is(h1, h2)[data-line-spacing] {
+  line-height: calc(var(--paper-line) * 2 * var(--line-spacing, 1));
+}
+
+/* Un tamaño de letra mayor que el renglón ocupa varios renglones enteros en
+   vez de montarse sobre la línea anterior. `normal` es el respaldo de los
+   navegadores sin round(). */
+.note-page .ProseMirror span[style*="font-size"] {
+  line-height: normal;
+  line-height: round(up, 1.15em, var(--paper-line));
+}
+
+.ProseMirror :where(sub, sup) {
+  line-height: 0;
+}
+
+.ProseMirror mark {
+  background-color: #fef08a;
+  color: inherit;
+  border-radius: 2px;
+  padding: 0 1px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
+.ProseMirror hr {
+  border: none;
+  border-top: 1px solid currentColor;
+  opacity: 0.35;
+  margin: calc(var(--paper-line, 1.5em) / 2 - 0.5px) 0;
+}
+
+/* Tablas: bordes con el color del texto del papel atenuado, así se ven igual
+   en papel claro y oscuro. */
+.ProseMirror .tableWrapper {
+  overflow-x: auto;
+  margin: 0;
+}
+
+.ProseMirror table {
+  border-collapse: collapse;
+  table-layout: fixed;
+  width: 100%;
+  margin: 0;
+}
+
+.ProseMirror :is(td, th) {
+  border: 1px solid color-mix(in srgb, currentColor 35%, transparent);
+  padding: 0 0.5em;
+  vertical-align: top;
+  position: relative;
+  min-width: 3em;
+}
+
+.ProseMirror th {
+  font-weight: 700;
+  text-align: left;
+  background-color: color-mix(in srgb, currentColor 7%, transparent);
+}
+
+.ProseMirror :is(td, th) > * {
+  margin: 0;
+}
+
+.ProseMirror .selectedCell::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: rgba(103, 179, 31, 0.18);
+  pointer-events: none;
+}
+
 /* Scrollbar styling */
 ::-webkit-scrollbar {
   width: 6px;

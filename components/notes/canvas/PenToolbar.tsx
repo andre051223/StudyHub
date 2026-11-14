@@ -347,6 +347,18 @@ export function PenToolbar({
                   <span className="block text-meta">Si escribes con teclado y tocas la página con el lápiz, empieza a dibujar.</span>
                 </span>
               </label>
+              <label className="flex items-start gap-2 text-sm text-[var(--color-text)]">
+                <input
+                  type="checkbox"
+                  checked={settings.shapeRecognition}
+                  onChange={(e) => update({ shapeRecognition: e.target.checked })}
+                  className="mt-1 accent-[var(--color-primary)]"
+                />
+                <span>
+                  Convertir en forma
+                  <span className="block text-meta">Dibuja una línea, rectángulo, elipse o triángulo y deja el lápiz quieto medio segundo al terminar.</span>
+                </span>
+              </label>
               <p className="text-meta">El botón lateral o el extremo borrador del lápiz borran mientras los mantienes.</p>
             </div>
           )}

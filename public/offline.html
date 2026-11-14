@@ -91,15 +91,15 @@
     </header>
 
     <div class="hint">
-      Puedes leer los apuntes que se guardaron la última vez que abriste la
-      lista de notas. Para escribir, editar o ver tus tareas necesitas volver a
-      tener conexión.
+      Puedes leer el texto de las páginas que se guardaron la última vez que
+      abriste tus cuadernos. La copia guarda solo el texto: la tinta, las formas
+      y las gráficas se ven al volver a tener conexión, igual que tus tareas.
       <div style="margin-top: 12px">
         <button onclick="location.reload()">Reintentar</button>
       </div>
     </div>
 
-    <p class="eyebrow" id="eyebrow">Tus notas guardadas</p>
+    <p class="eyebrow" id="eyebrow">Tus páginas guardadas</p>
     <ul id="notes"></ul>
   </div>
 
@@ -125,7 +125,7 @@
         var empty = document.createElement('li');
         empty.className = 'empty';
         empty.textContent =
-          'Todavía no hay ninguna copia local. Abre la lista de notas con conexión y quedarán disponibles aquí.';
+          'Todavía no hay ninguna copia local. Abre tus cuadernos con conexión y las páginas quedarán disponibles aquí.';
         list.appendChild(empty);
         return;
       }
@@ -162,7 +162,7 @@
 
         var body = document.createElement('div');
         body.className = 'body';
-        body.textContent = note.text ? note.text : 'Esta nota no tiene texto.';
+        body.textContent = note.text ? note.text : 'Esta página no tiene texto escrito con teclado.';
 
         details.appendChild(summary);
         details.appendChild(body);

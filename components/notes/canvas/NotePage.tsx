@@ -1,8 +1,12 @@
 'use client';
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Copy, Trash2 } from 'lucide-react';
-import type { InkStroke, PaperType } from '@/lib/types';
+import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Copy, Shapes, Trash2, X } from 'lucide-react';
+import type { CanvasObject, InkStroke, PaperType, ShapeData, ShapeKind } from '@/lib/types';
+import { createShape, SHAPE_LABELS } from '@/lib/canvas/objects';
+import { lineFromEndpoints as lineBox, objectBounds, objectInLasso, scaleObject, translateObject } from '@/lib/canvas/transform';
+import { recognizeShape, type RecognizedShape } from '@/lib/ink/recognize';
+import { ObjectLayer } from './objects/ObjectLayer';
 import { PAGE_WIDTH, clampPressure, flattenTriples, type Triple } from '@/lib/ink/points';
 import { isEmptyBox, snapLine, straightPoints, strokeBounds, strokeInLasso, transformStroke, unionBoxes, type Box } from '@/lib/ink/geometry';
 import { eraseArea, eraseWholeStrokes } from '@/lib/ink/eraser';
@@ -30,9 +34,31 @@ interface Props {
   paperSpacing: number;
   selection: Set<string>;
   onSelectionChange: (ids: Set<string>) => void;
+  /** Objeto seleccionado en modo texto (formas y gráficas). */
+  selectedObjectId: string | null;
+  onSelectObject: (id: string | null) => void;
+  /** Forma que se va a dibujar arrastrando; null si no se está colocando. */
+  placing: ShapeKind | null;
+  onPlaced: () => void;
+  shapeStyle: Partial<ShapeData>;
+  onEditObject: (id: string) => void;
+  editingTextId: string | null;
+  onEditText: (id: string | null) => void;
   /** Capa de texto: el editor Tiptap. */
   children: React.ReactNode;
+  ref?: React.Ref<NotePageHandle>;
 }
+
+export interface NotePageHandle {
+  /** Centro de la zona visible de la página, en coordenadas lógicas. */
+  visibleCenter: () => { x: number; y: number };
+}
+
+/** Tras soltar el lápiz quieto, la oferta de convertir en forma dura esto. */
+const OFFER_MS = 6000;
+/** Tiempo con el lápiz quieto al final del trazo para ofrecer la forma. */
+const HOLD_MS = 500;
+const HOLD_TOLERANCE = 3;
 
 /** Margen que se deja bajo lo último escrito o dibujado antes de crecer. */
 const GROW_MARGIN = 240;
@@ -41,11 +67,39 @@ const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 3;
 
 type Interaction =
-  | { kind: 'ink'; pointerId: number; tool: Exclude<DrawTool, 'eraser-stroke' | 'eraser-area' | 'lasso'>; points: Triple[] }
+  | {
+      kind: 'ink';
+      pointerId: number;
+      tool: Exclude<DrawTool, 'eraser-stroke' | 'eraser-area' | 'lasso'>;
+      points: Triple[];
+      /** Punto donde el lápiz empezó a estar quieto, y si ya pasó HOLD_MS. */
+      holdAt: { x: number; y: number };
+      held: boolean;
+    }
   | { kind: 'erase'; pointerId: number; whole: boolean; working: InkStroke[]; changed: boolean }
   | { kind: 'lasso'; pointerId: number; polygon: number[] }
-  | { kind: 'move'; pointerId: number; startX: number; startY: number; base: InkStroke[] }
-  | { kind: 'scale'; pointerId: number; originX: number; originY: number; startDist: number; base: InkStroke[] };
+  | { kind: 'move'; pointerId: number; startX: number; startY: number; base: InkStroke[]; baseObjects: CanvasObject[] }
+  | {
+      kind: 'scale';
+      pointerId: number;
+      originX: number;
+      originY: number;
+      startDist: number;
+      base: InkStroke[];
+      baseObjects: CanvasObject[];
+    };
+
+/** Vista previa mientras se borra, se mueve o se escala con el lazo. */
+interface Preview {
+  strokes: InkStroke[];
+  objects: CanvasObject[];
+}
+
+/** Oferta de convertir el último trazo en una forma limpia. */
+interface ShapeOffer {
+  strokeId: string;
+  shape: RecognizedShape;
+}
 
 /**
  * Una página de cuaderno: un lienzo de ancho lógico fijo (PAGE_WIDTH) que se
@@ -53,9 +107,8 @@ type Interaction =
  * coordenadas, así la tinta sigue alineada con el texto aunque cambie el
  * tamaño de la ventana.
  *
- * Capas, de abajo arriba: papel (fondo), resaltador, texto (Tiptap), tinta,
- * trazo en curso y selección. La capa de objetos (formas y gráficas) llega en
- * la Fase 6, entre el texto y la tinta.
+ * Capas, de abajo arriba: papel (fondo), resaltador, texto (Tiptap), objetos
+ * (formas y gráficas, ObjectLayer), tinta, trazo en curso y selección.
  *
  * Captura con Pointer Events (lápiz, ratón y dedo, sin APIs propietarias):
  * presión, eventos agrupados (`getCoalescedEvents`) y, mientras se dibuja,
@@ -74,7 +127,16 @@ export function NotePage({
   paperSpacing,
   selection,
   onSelectionChange,
+  selectedObjectId,
+  onSelectObject,
+  placing,
+  onPlaced,
+  shapeStyle,
+  onEditObject,
+  editingTextId,
+  onEditText,
   children,
+  ref,
 }: Props) {
   const outerRef = useRef<HTMLDivElement>(null);
   const pageRef = useRef<HTMLDivElement>(null);
@@ -87,12 +149,14 @@ export function NotePage({
   const [zoom, setZoom] = useState(1);
   const scale = fit * zoom;
   const scaleRef = useRef(scale);
-  const [preview, setPreviewState] = useState<InkStroke[] | null>(null);
-  const previewRef = useRef<InkStroke[] | null>(null);
-  const setPreview = useCallback((next: InkStroke[] | null) => {
+  const [preview, setPreviewState] = useState<Preview | null>(null);
+  const previewRef = useRef<Preview | null>(null);
+  const setPreview = useCallback((next: Preview | null) => {
     previewRef.current = next;
     setPreviewState(next);
   }, []);
+  const [offer, setOffer] = useState<ShapeOffer | null>(null);
+  const holdTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const interaction = useRef<Interaction | null>(null);
   const touches = useRef(new Map<number, { x: number; y: number }>());
@@ -109,8 +173,43 @@ export function NotePage({
   });
 
   const palette = PAPER_PALETTE[settings.paperColor];
-  const strokes = preview ?? doc.strokes;
+  const strokes = preview?.strokes ?? doc.strokes;
+  const objects = preview?.objects ?? doc.objects;
   const penOnly = settings.penOnly === true;
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      visibleCenter() {
+        const scroller = outerRef.current?.closest('[data-ink-scroll]') as HTMLElement | null;
+        const page = pageRef.current;
+        if (!scroller || !page) return { x: PAGE_WIDTH / 2, y: 300 };
+        const s = scroller.getBoundingClientRect();
+        const p = page.getBoundingClientRect();
+        const cx = (Math.max(s.left, p.left) + Math.min(s.right, p.right)) / 2;
+        const cy = (Math.max(s.top, p.top) + Math.min(s.bottom, p.bottom)) / 2;
+        return {
+          x: Math.min(PAGE_WIDTH - 40, Math.max(40, (cx - p.left) / scaleRef.current)),
+          y: Math.max(40, (cy - p.top) / scaleRef.current),
+        };
+      },
+    }),
+    []
+  );
+
+  // La oferta de convertir en forma caduca sola.
+  useEffect(() => {
+    if (!offer) return;
+    const t = setTimeout(() => setOffer(null), OFFER_MS);
+    return () => clearTimeout(t);
+  }, [offer]);
+
+  useEffect(
+    () => () => {
+      if (holdTimer.current) clearTimeout(holdTimer.current);
+    },
+    []
+  );
 
   // ── Escala: el ancho lógico encaja en el contenedor ─────────
   useLayoutEffect(() => {
@@ -256,6 +355,7 @@ export function NotePage({
     const p = triple(e);
     pageRef.current?.setPointerCapture(e.pointerId);
 
+    setOffer(null);
     if (tool === 'lasso') {
       onSelectionChange(new Set());
       interaction.current = { kind: 'lasso', pointerId: e.pointerId, polygon: [p[0], p[1]] };
@@ -263,7 +363,8 @@ export function NotePage({
       interaction.current = { kind: 'erase', pointerId: e.pointerId, whole: tool === 'eraser-stroke', working: d.strokes, changed: false };
       eraseAt(p[0], p[1]);
     } else if (isInkTool(tool)) {
-      interaction.current = { kind: 'ink', pointerId: e.pointerId, tool, points: [p] };
+      interaction.current = { kind: 'ink', pointerId: e.pointerId, tool, points: [p], holdAt: { x: p[0], y: p[1] }, held: false };
+      armHold();
     }
     hover.current = { x: p[0], y: p[1] };
     requestLive();
@@ -277,15 +378,53 @@ export function NotePage({
     if (res.changed) {
       act.working = res.strokes;
       act.changed = true;
-      setPreview(res.strokes);
+      setPreview({ strokes: res.strokes, objects: latest.current.doc.objects });
     }
+  }
+
+  /**
+   * Conversión a forma: si el lápiz se queda quieto HOLD_MS al final del
+   * trazo, al soltarlo se ofrece la forma limpia más cercana. El temporizador
+   * se rearma cada vez que el lápiz se mueve más de HOLD_TOLERANCE.
+   */
+  function armHold() {
+    if (holdTimer.current) clearTimeout(holdTimer.current);
+    if (!latest.current.settings.shapeRecognition) return;
+    holdTimer.current = setTimeout(() => {
+      const act = interaction.current;
+      if (act?.kind === 'ink') act.held = true;
+    }, HOLD_MS);
+  }
+
+  function acceptOffer() {
+    if (!offer) return;
+    const d = latest.current.doc;
+    const stroke = d.strokes.find((s) => s.id === offer.strokeId);
+    if (!stroke) return setOffer(null);
+    const r = offer.shape;
+    const style = { stroke: stroke.color, strokeWidth: Math.max(1, Math.min(24, stroke.size)), textColor: stroke.color };
+    const shape =
+      r.kind === 'line' && r.from && r.to
+        ? createShape('line', lineBox(r.from, r.to), style)
+        : createShape(r.kind === 'line' ? 'rect' : r.kind, { x: r.x, y: r.y, width: r.width, height: r.height, rotation: r.rotation }, style);
+    commit({ strokes: d.strokes.filter((s) => s.id !== stroke.id), objects: [...d.objects, shape] });
+    setOffer(null);
   }
 
   function handlePointerDownCapture(e: React.PointerEvent) {
     if (e.pointerType === 'pen') onPenDetected();
+    // Sobre un objeto o colocando una forma, el lápiz manipula el objeto: no
+    // pasa a modo dibujo.
+    const onObject = (e.target as Element).closest('[data-canvas-object]');
+    if (latest.current.mode === 'text' && !onObject) {
+      // Tocar fuera de los objetos los deselecciona. Si se estaba escribiendo
+      // en una forma, primero se confirma su texto (blur síncrono).
+      if (editingTextId && document.activeElement instanceof HTMLElement) document.activeElement.blur();
+      onSelectObject(null);
+    }
     // Modo texto: un lápiz con el cambio automático activo pasa a dibujo y el
     // trazo empieza ya, sin mover el cursor del texto.
-    if (latest.current.mode === 'text') {
+    if (latest.current.mode === 'text' && !onObject) {
       if (e.pointerType === 'pen' && latest.current.settings.autoSwitch) {
         e.preventDefault();
         e.stopPropagation();
@@ -349,6 +488,12 @@ export function NotePage({
 
     if (act.kind === 'ink') {
       for (const ev of samples) act.points.push(triple(ev));
+      const lastPoint = act.points[act.points.length - 1];
+      if (Math.hypot(lastPoint[0] - act.holdAt.x, lastPoint[1] - act.holdAt.y) * scaleRef.current > HOLD_TOLERANCE) {
+        act.holdAt = { x: lastPoint[0], y: lastPoint[1] };
+        act.held = false;
+        armHold();
+      }
     } else if (act.kind === 'erase') {
       for (const ev of samples) {
         const [x, y] = triple(ev);
@@ -363,15 +508,19 @@ export function NotePage({
       const [x, y] = triple(e);
       const dx = x - act.startX;
       const dy = y - act.startY;
-      setPreview(applyToSelection(latest.current.doc.strokes, act.base, (s) => transformStroke(s, { dx, dy })));
+      setPreview({
+        strokes: applyToSelection(latest.current.doc.strokes, act.base, (s) => transformStroke(s, { dx, dy })),
+        objects: applyToSelection(latest.current.doc.objects, act.baseObjects, (o) => translateObject(o, dx, dy)),
+      });
     } else if (act.kind === 'scale') {
       const [x, y] = triple(e);
       const factor = Math.min(10, Math.max(0.1, Math.hypot(x - act.originX, y - act.originY) / act.startDist));
-      setPreview(
-        applyToSelection(latest.current.doc.strokes, act.base, (s) =>
+      setPreview({
+        strokes: applyToSelection(latest.current.doc.strokes, act.base, (s) =>
           transformStroke(s, { scale: factor, originX: act.originX, originY: act.originY })
-        )
-      );
+        ),
+        objects: applyToSelection(latest.current.doc.objects, act.baseObjects, (o) => scaleObject(o, factor, act.originX, act.originY)),
+      });
     }
     const [hx, hy] = triple(e);
     hover.current = { x: hx, y: hy };
@@ -394,6 +543,8 @@ export function NotePage({
     const { doc: d, settings: s, pageHeight: h } = latest.current;
     const cancelled = e.type === 'pointercancel';
 
+    if (holdTimer.current) clearTimeout(holdTimer.current);
+
     if (act.kind === 'ink' && !cancelled) {
       const points =
         s.ruler && act.points.length > 1
@@ -403,16 +554,28 @@ export function NotePage({
       commit({ ...d, strokes: [...d.strokes, stroke] });
       const bottom = strokeBounds(stroke).maxY;
       if (bottom + GROW_MARGIN > h) growPageTo(bottom + GROW_STEP);
+      // Lápiz quieto al final: ofrecer la forma limpia (no con el resaltador).
+      if (act.held && s.shapeRecognition && act.tool !== 'highlighter' && !s.ruler) {
+        const shape = recognizeShape(stroke.points);
+        if (shape) setOffer({ strokeId: stroke.id, shape });
+      }
     } else if (act.kind === 'erase') {
       if (act.changed && !cancelled) commit({ ...d, strokes: act.working });
       setPreview(null);
     } else if (act.kind === 'lasso' && !cancelled) {
-      const ids = d.strokes.filter((st) => strokeInLasso(st, act.polygon)).map((st) => st.id);
+      const ids = [
+        ...d.strokes.filter((st) => strokeInLasso(st, act.polygon)).map((st) => st.id),
+        ...d.objects.filter((o) => objectInLasso(o, act.polygon)).map((o) => o.id),
+      ];
       onSelectionChange(new Set(ids));
     } else if ((act.kind === 'move' || act.kind === 'scale') && previewRef.current && !cancelled) {
       const moved = previewRef.current;
-      commit({ ...d, strokes: moved });
-      const bottom = unionBoxes(moved.filter((st) => latest.current.selection.has(st.id)).map(strokeBounds)).maxY;
+      commit({ strokes: moved.strokes, objects: moved.objects });
+      const sel = latest.current.selection;
+      const bottom = unionBoxes([
+        ...moved.strokes.filter((st) => sel.has(st.id)).map(strokeBounds),
+        ...moved.objects.filter((o) => sel.has(o.id)).map(objectBounds),
+      ]).maxY;
       if (bottom + GROW_MARGIN > h) growPageTo(bottom + GROW_STEP);
       setPreview(null);
     } else {
@@ -431,16 +594,26 @@ export function NotePage({
   // ── Selección ───────────────────────────────────────────────
   const selectionBox: Box | null = useMemo(() => {
     if (selection.size === 0) return null;
-    const b = unionBoxes(strokes.filter((s) => selection.has(s.id)).map(strokeBounds));
+    const b = unionBoxes([
+      ...strokes.filter((s) => selection.has(s.id)).map(strokeBounds),
+      ...objects.filter((o) => selection.has(o.id)).map(objectBounds),
+    ]);
     return isEmptyBox(b) ? null : b;
-  }, [selection, strokes]);
+  }, [selection, strokes, objects]);
 
   function startMove(e: React.PointerEvent) {
     e.stopPropagation();
     e.preventDefault();
     const [x, y] = triple(e);
     pageRef.current?.setPointerCapture(e.pointerId);
-    interaction.current = { kind: 'move', pointerId: e.pointerId, startX: x, startY: y, base: selectedStrokes() };
+    interaction.current = {
+      kind: 'move',
+      pointerId: e.pointerId,
+      startX: x,
+      startY: y,
+      base: selectedStrokes(),
+      baseObjects: selectedObjects(),
+    };
   }
 
   function startScale(e: React.PointerEvent) {
@@ -458,6 +631,7 @@ export function NotePage({
       originY,
       startDist: Math.max(1, Math.hypot(x - originX, y - originY)),
       base: selectedStrokes(),
+      baseObjects: selectedObjects(),
     };
   }
 
@@ -465,17 +639,49 @@ export function NotePage({
     return latest.current.doc.strokes.filter((s) => latest.current.selection.has(s.id));
   }
 
+  function selectedObjects() {
+    return latest.current.doc.objects.filter((o) => latest.current.selection.has(o.id));
+  }
+
   function duplicateSelection() {
     const d = latest.current.doc;
     const copies = selectedStrokes().map((s) => transformStroke({ ...s, id: newInkId() }, { dx: 24, dy: 24 }));
-    commit({ ...d, strokes: [...d.strokes, ...copies] });
-    onSelectionChange(new Set(copies.map((s) => s.id)));
+    const objectCopies = selectedObjects().map((o) => translateObject({ ...o, id: newInkId() }, 24, 24));
+    commit({ strokes: [...d.strokes, ...copies], objects: [...d.objects, ...objectCopies] });
+    onSelectionChange(new Set([...copies, ...objectCopies].map((s) => s.id)));
   }
 
   function deleteSelection() {
     const d = latest.current.doc;
-    commit({ ...d, strokes: d.strokes.filter((s) => !latest.current.selection.has(s.id)) });
+    const sel = latest.current.selection;
+    commit({ strokes: d.strokes.filter((s) => !sel.has(s.id)), objects: d.objects.filter((o) => !sel.has(o.id)) });
     onSelectionChange(new Set());
+  }
+
+  // ── Objetos en modo texto ───────────────────────────────────
+  function growFor(o: CanvasObject) {
+    const bottom = objectBounds(o).maxY;
+    if (bottom + GROW_MARGIN > latest.current.pageHeight) growPageTo(bottom + GROW_STEP);
+  }
+
+  function updateObject(next: CanvasObject) {
+    const d = latest.current.doc;
+    commit({ ...d, objects: d.objects.map((o) => (o.id === next.id ? next : o)) });
+    growFor(next);
+  }
+
+  function createObject(o: CanvasObject) {
+    const d = latest.current.doc;
+    commit({ ...d, objects: [...d.objects, o] });
+    growFor(o);
+    onSelectObject(o.id);
+    onPlaced();
+    // La llamada de texto se crea para escribir en ella.
+    if (o.type === 'shape' && o.data.kind === 'callout') onEditText(o.id);
+  }
+
+  function toLogicalPoint(clientX: number, clientY: number) {
+    return toLogical(clientX, clientY);
   }
 
   // ── Texto alineado con los renglones ────────────────────────
@@ -547,6 +753,23 @@ export function NotePage({
           <div ref={textRef} className="absolute left-0 top-0 w-full" style={textStyle}>
             {children}
           </div>
+          {/* Objetos (formas y gráficas): encima del texto, debajo de la tinta. */}
+          <ObjectLayer
+            objects={objects}
+            mode={mode}
+            scale={scale}
+            paperText={palette.text}
+            selectedId={mode === 'text' ? selectedObjectId : null}
+            onSelect={onSelectObject}
+            onChange={updateObject}
+            onCreate={createObject}
+            onEdit={onEditObject}
+            placing={placing}
+            shapeStyle={shapeStyle}
+            editingTextId={editingTextId}
+            onEditText={onEditText}
+            toLogical={toLogicalPoint}
+          />
           <canvas
             ref={inkCanvas}
             className="absolute left-0 top-0 pointer-events-none"
@@ -568,7 +791,7 @@ export function NotePage({
             <>
               <div
                 role="group"
-                aria-label={`${selection.size} ${selection.size === 1 ? 'trazo seleccionado' : 'trazos seleccionados'}`}
+                aria-label={`${selection.size} ${selection.size === 1 ? 'elemento seleccionado' : 'elementos seleccionados'}`}
                 className="absolute border-2 border-dashed border-[#67b31f] bg-[rgba(103,179,31,0.06)] cursor-move"
                 style={{
                   left: selectionBox.minX - 4,
@@ -612,11 +835,58 @@ export function NotePage({
               </div>
             </>
           )}
+
+          {offer && <ShapeOfferChip offer={offer} doc={doc} scale={scale} onAccept={acceptOffer} onDismiss={() => setOffer(null)} />}
         </div>
       </div>
       {penOnly && mode === 'draw' && (
         <p className="text-meta mt-2">Solo el lápiz dibuja: usa el dedo para desplazarte y pellizca para hacer zoom.</p>
       )}
+    </div>
+  );
+}
+
+/** «¿Convertir en rectángulo?» junto al trazo recién dibujado. */
+function ShapeOfferChip({
+  offer,
+  doc,
+  scale,
+  onAccept,
+  onDismiss,
+}: {
+  offer: ShapeOffer;
+  doc: CanvasDoc;
+  scale: number;
+  onAccept: () => void;
+  onDismiss: () => void;
+}) {
+  const stroke = doc.strokes.find((s) => s.id === offer.strokeId);
+  if (!stroke) return null;
+  const b = strokeBounds(stroke);
+  const label = SHAPE_LABELS[offer.shape.kind === 'line' ? 'line' : offer.shape.kind].toLowerCase();
+  return (
+    <div
+      role="status"
+      className="absolute flex items-center gap-1 rounded-full bg-[var(--color-surface)] border border-[var(--color-gray-border)] shadow-[var(--shadow-card-hover)] p-1 origin-top-left"
+      style={{ left: b.minX, top: b.maxY + 8 / scale, transform: `scale(${1 / scale})` }}
+      onPointerDown={(e) => e.stopPropagation()}
+    >
+      <button
+        type="button"
+        onClick={onAccept}
+        className="inline-flex items-center gap-1.5 px-3 h-9 pointer-coarse:h-11 rounded-full text-sm font-medium text-white bg-[var(--color-primary)] hover:bg-[var(--color-primary-dark)]"
+      >
+        <Shapes size={14} /> Convertir en {label}
+      </button>
+      <button
+        type="button"
+        onClick={onDismiss}
+        aria-label="Mantener el trazo a mano"
+        title="Mantener el trazo a mano"
+        className="inline-flex items-center justify-center w-9 h-9 pointer-coarse:w-11 pointer-coarse:h-11 rounded-full text-[var(--color-text-soft)] hover:bg-[var(--color-gray-light)]"
+      >
+        <X size={15} />
+      </button>
     </div>
   );
 }
@@ -634,7 +904,7 @@ function currentStroke(tool: InkStroke['tool'], s: InkSettings, points: number[]
 }
 
 /** Sustituye en `all` los trazos de `base` por su versión transformada. */
-function applyToSelection(all: InkStroke[], base: InkStroke[], fn: (s: InkStroke) => InkStroke): InkStroke[] {
+function applyToSelection<T extends { id: string }>(all: T[], base: T[], fn: (s: T) => T): T[] {
   const transformed = new Map(base.map((s) => [s.id, fn(s)]));
   return all.map((s) => transformed.get(s.id) ?? s);
 }

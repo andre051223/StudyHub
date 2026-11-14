@@ -1,6 +1,6 @@
 # StudyHub
 
-> Plataforma web full-stack para estudiantes y autodidactas que centraliza tres herramientas del flujo de estudio diario: notas con editor enriquecido, gestión de tareas en la Matriz de Eisenhower y temporizador de estudio con estadísticas.
+> Plataforma web full-stack para estudiantes y autodidactas que centraliza las herramientas del flujo de estudio diario: cuadernos digitales con texto, escritura con lápiz, formas y gráficas; tareas en la Matriz de Eisenhower; temporizador de estudio con estadísticas, y un tracker de hábitos.
 
 La app está en español, su color de marca es el verde `#67b31f`, e incluye modo claro/oscuro y capacidades PWA (instalable, service worker, lectura de apuntes sin conexión).
 
@@ -29,12 +29,13 @@ La app está en español, su color de marca es el verde `#67b31f`, e incluye mod
 
 StudyHub es una aplicación web construida con **Next.js 16** y **Supabase** que integra en una sola plataforma las herramientas que un estudiante necesita en su día a día:
 
-- **Notas** con editor de texto enriquecido (Tiptap), organización en carpetas, sistema de etiquetas y búsqueda full-text en español.
+- **Notas en cuadernos** al estilo OneNote (Cuaderno → Sección → Página). Cada página mezcla texto con formato completo (Tiptap), **escritura con lápiz** (S Pen, Apple Pencil, Surface Pen, Wacom, ratón o dedo) con sensibilidad a la presión y rechazo de palma, **formas** y **gráficas** (de datos, plano cartesiano y funciones y = f(x)), sobre papel en blanco, rayado, cuadriculado o punteado. Con etiquetas y búsqueda full-text en español.
 - **Tareas** organizadas en la Matriz de Eisenhower con tablero Kanban de 4 cuadrantes y drag & drop.
 - **Agenda** semanal de fechas límite: donde la matriz responde «qué es importante», la agenda responde «qué me cae encima esta semana».
 - **Temporizador** de estudio en modo simple (cuenta regresiva), cronómetro (stopwatch) o Pomodoro configurable, que puede apuntar a una tarea concreta, con ventana flotante, historial de sesiones, estadísticas visuales y metas diarias/semanales.
+- **Desarrollo personal**: tracker de hábitos de sí/no o con meta numérica, con cumplimiento diario, semanal, mensual y anual, rachas, gráfica y mapa de calor.
 
-Se apoya en un **dashboard** de resumen, **categorías/materias** compartidas entre tareas y sesiones, una **búsqueda global** sobre notas y tareas accesible con `Ctrl+K`, **modo claro/oscuro** y capacidades **PWA** (instalable, con lectura de apuntes sin conexión). Todo con autenticación segura, datos aislados por usuario mediante Row Level Security, diseño responsivo y una capa completa de servicios web **REST** y **SOAP** que expone la lógica de negocio como API consumible desde cualquier cliente.
+Se apoya en un **dashboard** de resumen (con la hora exacta de Colombia, sincronizada con el servidor), **categorías/materias** compartidas entre tareas y sesiones, una **búsqueda global** sobre notas y tareas accesible con `Ctrl+K`, **modo claro/oscuro** y capacidades **PWA** (instalable, con lectura de apuntes sin conexión). Todo con autenticación segura, datos aislados por usuario mediante Row Level Security, diseño responsivo y una capa completa de servicios web **REST** y **SOAP** que expone la lógica de negocio como API consumible desde cualquier cliente.
 
 ---
 
@@ -48,9 +49,11 @@ Se apoya en un **dashboard** de resumen, **categorías/materias** compartidas en
 | Estilos | Tailwind CSS | v4 | Configuración vía `@theme` en `globals.css` (sin `tailwind.config.ts`) |
 | Base de datos | Supabase (PostgreSQL) | — | BaaS completo: DB, Auth y Storage en un solo servicio |
 | Autenticación | Supabase Auth (`@supabase/ssr`) | — | Integrado con RLS, JWT seguro por defecto |
-| Editor rich text | Tiptap | 3 | Extensible, basado en ProseMirror, accesible |
+| Editor rich text | Tiptap | 3.22.4 | StarterKit + text-style, highlight, text-align, subscript, superscript, table y tres extensiones propias (sangría, interlineado, tamaño) |
+| Tinta | perfect-freehand | 1.2 | Trazos suaves con presión; licencia MIT (tldraw y Excalidraw se descartaron por licencia e interfaz impuesta) |
+| Funciones y = f(x) | Analizador propio | — | `lib/math/expression.ts`: sin `eval` ni dependencia, con tests |
 | Resaltado de código | lowlight | — | Usado por CodeBlockLowlight |
-| Gráficas | Recharts | 3 | API declarativa, compatible con React 19 |
+| Gráficas | Recharts | 3 | Estadísticas, hábitos y gráficas de datos dentro de las páginas |
 | Drag & drop | @dnd-kit | — | Accesible, optimizado para web |
 | Iconos | lucide-react | — | Set de iconos consistente |
 | Validación | Zod | v4 | Type-safe, integración directa con react-hook-form |
@@ -74,7 +77,9 @@ StudyHub implementa el patrón **Modelo — Vista — Controlador** aprovechando
 │                          VISTA (View)                               │
 │  components/  — Client Components React con "use client"            │
 │  ├── tasks/TasksClient.tsx      ← tablero Kanban Eisenhower         │
-│  ├── notes/NotesClient.tsx      ← lista de notas con filtros        │
+│  ├── notes/NotesClient.tsx      ← cuadernos, búsqueda y tags        │
+│  ├── notes/NoteEditor.tsx       ← página: texto, tinta y objetos    │
+│  ├── habits/HabitsClient.tsx    ← tracker de hábitos                │
 │  ├── agenda/AgendaClient.tsx    ← semana de fechas límite           │
 │  ├── timer/TimerClient.tsx      ← temporizador (simple/crono/pomo.) │
 │  ├── categories/CategoriesClient.tsx  ← CRUD de categorías          │
@@ -92,8 +97,14 @@ StudyHub implementa el patrón **Modelo — Vista — Controlador** aprovechando
 │  ├── tasks/[id]/route.ts       GET · PATCH · DELETE                 │
 │  ├── notes/route.ts            GET · POST  (soporta ?q= búsqueda)   │
 │  ├── notes/[id]/route.ts       GET · PATCH · DELETE                 │
-│  ├── folders/route.ts          GET · POST                           │
-│  ├── folders/[id]/route.ts     GET · PATCH · DELETE                 │
+│  ├── notebooks/route.ts        GET · POST                           │
+│  ├── notebooks/[id]/route.ts   GET · PATCH · DELETE                 │
+│  ├── sections/route.ts         GET · POST  (soporta ?notebook_id=)  │
+│  ├── sections/[id]/route.ts    GET · PATCH · DELETE                 │
+│  ├── habits/route.ts           GET · POST                           │
+│  ├── habits/[id]/route.ts      GET · PATCH · DELETE                 │
+│  ├── folders/…                 obsoleta (carpetas → cuadernos)      │
+│  ├── time/route.ts             GET (hora del servidor, pública)     │
 │  ├── sessions/route.ts         GET · POST                           │
 │  ├── sessions/[id]/route.ts    GET · PATCH · DELETE                 │
 │  └── soap/route.ts             GET (WSDL) · POST (envelope XML)     │
@@ -103,6 +114,8 @@ StudyHub implementa el patrón **Modelo — Vista — Controlador** aprovechando
 │  ├── tasks/actions.ts       CRUD · subtareas · reordenar kanban     │
 │  ├── timer/actions.ts       registrar sesión · guardar metas        │
 │  ├── categories/actions.ts  CRUD de categorías                      │
+│  ├── notes/actions.ts       cuadernos · secciones · mover página    │
+│  ├── desarrollo-personal/actions.ts  CRUD y orden de hábitos        │
 │  └── profile/actions.ts     nombre del perfil                       │
 │                                                                     │
 │  lib/api/schemas.ts   — esquemas Zod compartidos por ambos caminos  │
@@ -116,13 +129,17 @@ StudyHub implementa el patrón **Modelo — Vista — Controlador** aprovechando
 │  ├── BaseModel.ts        ← clase base + ModelError                  │
 │  ├── CategoryModel.ts    ← CRUD + validación nombre y color         │
 │  ├── TaskModel.ts        ← CRUD + subtareas + posición en kanban    │
-│  ├── NoteModel.ts        ← CRUD + búsqueda full-text                │
-│  ├── FolderModel.ts      ← CRUD + orphan cleanup de notas           │
+│  ├── NoteModel.ts        ← CRUD de páginas + búsqueda full-text     │
+│  ├── NotebookModel.ts    ← cuadernos + cuaderno por defecto         │
+│  ├── NotebookSectionModel.ts  ← secciones y su orden                │
+│  ├── HabitModel.ts       ← hábitos, archivar, orden, registros      │
+│  ├── FolderModel.ts      ← obsoleto (carpetas → cuadernos)          │
 │  ├── SearchModel.ts      ← búsqueda global sobre notas y tareas     │
 │  ├── SessionModel.ts     ← CRUD + tiempo por tarea + estadísticas   │
 │  └── index.ts            ← barrel export                            │
 │                                                                     │
 │  lib/stats.ts · lib/deadlines.ts  ← lógica pura con tests (Vitest)  │
+│  lib/habits.ts · lib/clock.ts · lib/ink/ · lib/canvas/ · lib/math/  │
 │  lib/services/                                                      │
 │  └── StudyHubSoapService.ts  ← implementación de operaciones SOAP   │
 └──────────────────────┬──────────────────────────────────────────────┘
@@ -203,7 +220,7 @@ StudyHub expone su lógica de negocio a través de dos protocolos complementario
 
 Base URL: `/api`
 
-Todos los endpoints requieren sesión activa (cookie de Supabase). Responden en `application/json`.
+Todos los endpoints requieren sesión activa (cookie de Supabase), salvo `GET /api/time`. Responden en `application/json`.
 
 #### Categorías
 
@@ -242,26 +259,88 @@ Todos los endpoints requieren sesión activa (cookie de Supabase). Responden en 
 
 Valores válidos para `quadrant`: `urgent_important` · `not_urgent_important` · `urgent_not_important` · `not_urgent_not_important`
 
-#### Notas
+#### Cuadernos
 
 | Método | Ruta | Descripción |
 |--------|------|-------------|
-| `GET` | `/api/notes` | Lista todas las notas (sin `content` completo) |
-| `GET` | `/api/notes?q=término` | Búsqueda full-text (español) en título y texto de notas |
-| `POST` | `/api/notes` | Crea una nota vacía o con contenido inicial |
-| `GET` | `/api/notes/:id` | Nota completa con `content` JSON de Tiptap |
-| `PATCH` | `/api/notes/:id` | Actualiza contenido, tags o carpeta |
-| `DELETE` | `/api/notes/:id` | Elimina la nota |
+| `GET` | `/api/notebooks` | Lista los cuadernos del usuario |
+| `POST` | `/api/notebooks` | Crea un cuaderno |
+| `GET` | `/api/notebooks/:id` | Detalle de un cuaderno |
+| `PATCH` | `/api/notebooks/:id` | Renombra, recolorea o cambia el papel por defecto |
+| `DELETE` | `/api/notebooks/:id` | Elimina el cuaderno con sus secciones y páginas |
 
-#### Carpetas
+**POST `/api/notebooks` — body:**
+```json
+{ "name": "Física", "color": "#2563eb", "default_paper": "grid" }
+```
+
+Valores de `default_paper` (y de `paper_type` en las páginas): `blank` · `ruled` · `grid` · `dotted`.
+
+#### Secciones
 
 | Método | Ruta | Descripción |
 |--------|------|-------------|
-| `GET` | `/api/folders` | Lista carpetas con contador de notas |
-| `POST` | `/api/folders` | Crea una carpeta |
-| `GET` | `/api/folders/:id` | Detalle de una carpeta |
-| `PATCH` | `/api/folders/:id` | Renombra o cambia color |
-| `DELETE` | `/api/folders/:id` | Elimina (mueve notas a Inbox) |
+| `GET` | `/api/sections?notebook_id=uuid` | Secciones de un cuaderno (sin el parámetro, todas las del usuario) |
+| `POST` | `/api/sections` | Crea una sección: `{ "notebook_id", "name", "color"? }` |
+| `GET` | `/api/sections/:id` | Detalle de una sección |
+| `PATCH` | `/api/sections/:id` | Renombra o recolorea |
+| `DELETE` | `/api/sections/:id` | Elimina la sección y sus páginas |
+
+#### Páginas (notas)
+
+Una página sigue siendo una fila de `notes`: los enlaces y esta API no cambiaron de ruta.
+
+| Método | Ruta | Descripción |
+|--------|------|-------------|
+| `GET` | `/api/notes` | Lista todas las páginas (sin `content` completo) |
+| `GET` | `/api/notes?q=término` | Búsqueda full-text (español) en título y texto |
+| `POST` | `/api/notes` | Crea una página; sin `section_id` va a «Notas rápidas › General» |
+| `GET` | `/api/notes/:id` | Página completa con `content` JSON de Tiptap |
+| `PATCH` | `/api/notes/:id` | Actualiza título, contenido, etiquetas, sección o papel |
+| `DELETE` | `/api/notes/:id` | Elimina la página (y su tinta, por `CASCADE`) |
+
+La tinta y los objetos de una página (`note_canvas`) no tienen endpoint REST: los escribe el
+editor directamente, con control de versión (ver [Notas](#notas)).
+
+#### Carpetas (obsoleta)
+
+`/api/folders` y `/api/folders/:id` siguen respondiendo por compatibilidad, pero las carpetas
+se convirtieron en cuadernos en la migración 011 y la interfaz ya no las usa. Se eliminarán
+junto con la tabla `folders`.
+
+#### Hábitos
+
+| Método | Ruta | Descripción |
+|--------|------|-------------|
+| `GET` | `/api/habits` | Lista los hábitos (activos y archivados) |
+| `POST` | `/api/habits` | Crea un hábito |
+| `GET` | `/api/habits/:id` | Detalle de un hábito |
+| `PATCH` | `/api/habits/:id` | Edita cualquier campo |
+| `DELETE` | `/api/habits/:id` | Elimina el hábito y su historial |
+
+**POST `/api/habits` — body:**
+```json
+{
+  "name": "Beber agua",
+  "color": "#0ea5e9",
+  "icon": "GlassWater",
+  "kind": "quantity",
+  "target_value": 8,
+  "unit": "vasos",
+  "schedule_days": [1, 2, 3, 4, 5],
+  "start_date": "2026-11-13"
+}
+```
+
+`kind` es `boolean` (sí/no, sin `target_value`) o `quantity` (con `target_value > 0`).
+`schedule_days` va de 0 = domingo a 6 = sábado. Marcar un día no pasa por la API: la interfaz
+hace `upsert` directo sobre `habit_logs`.
+
+#### Hora del servidor
+
+| Método | Ruta | Descripción |
+|--------|------|-------------|
+| `GET` | `/api/time` | `{ "now": <ms desde 1970> }`, sin caché. Lo usa el reloj de Colombia del dashboard para corregir el desfase del reloj del dispositivo. **Es la única ruta pública**: no expone datos de usuario |
 
 #### Sesiones de estudio
 
@@ -474,8 +553,10 @@ studyhub/
 │   │   ├── loading.tsx               # Esqueleto de carga del área autenticada
 │   │   ├── actions.ts                # searchAction — búsqueda global (Ctrl+K)
 │   │   ├── dashboard/                # Resumen del día: metas, vencimientos, atajos
-│   │   ├── notes/                    # Lista de notas con carpetas y tags
-│   │   ├── notes/[noteId]/           # Editor individual de nota (Tiptap)
+│   │   ├── desarrollo-personal/      # Tracker de hábitos (page.tsx + actions.ts)
+│   │   ├── notes/                    # Cuadrícula de cuadernos, búsqueda y tags (+ actions.ts)
+│   │   ├── notes/cuaderno/[notebookId]/  # Pestañas de secciones y lista de páginas
+│   │   ├── notes/[noteId]/           # Página: texto + tinta + formas y gráficas
 │   │   ├── tasks/                    # Kanban Eisenhower (page.tsx + actions.ts)
 │   │   ├── agenda/                   # Semana de fechas límite
 │   │   ├── timer/                    # Temporizador + estadísticas (page.tsx + actions.ts)
@@ -485,8 +566,12 @@ studyhub/
 │   │   ├── categories/               # route.ts · [id]/route.ts
 │   │   ├── tasks/                    # route.ts · [id]/route.ts
 │   │   ├── notes/                    # route.ts · [id]/route.ts
-│   │   ├── folders/                  # route.ts · [id]/route.ts
+│   │   ├── notebooks/                # route.ts · [id]/route.ts
+│   │   ├── sections/                 # route.ts · [id]/route.ts
+│   │   ├── habits/                   # route.ts · [id]/route.ts
+│   │   ├── folders/                  # route.ts · [id]/route.ts  (obsoleta)
 │   │   ├── sessions/                 # route.ts · [id]/route.ts
+│   │   ├── time/route.ts             # Hora del servidor (pública, sin caché)
 │   │   └── soap/route.ts             # GET (WSDL) · POST (envelope)
 │   ├── icons/                        # icon-192, icon-512 (PWA) y timer (ventana flotante)
 │   ├── screenshots/[variant]/        # Capturas wide/narrow del manifest (PWA)
@@ -499,8 +584,15 @@ studyhub/
 │
 ├── components/
 │   ├── landing/                      # ShowcaseSection, mockups
-│   ├── dashboard/                    # TodayStats, DueToday, LocalDate
-│   ├── notes/                        # NoteEditor, NotesClient, OfflineNotesCache
+│   ├── dashboard/                    # TodayStats, DueToday, LocalDate, ColombiaClock
+│   ├── habits/                       # HabitsClient, HabitTracker, HabitMetricCards,
+│   │                                 #   HabitChart, HabitHeatmap, HabitList, HabitFormModal
+│   ├── notes/                        # NotesClient, NotebookClient, NoteEditor,
+│   │   │                             #   SpiralNotebookIcon, PaperPickerModal, OfflineNotesCache
+│   │   ├── editor/                   # Cinta de texto: extensiones, Inicio, Insertar, Tabla
+│   │   └── canvas/                   # InkWorkspace, NotePage, PenToolbar, PaperMenu,
+│   │       │                         #   useCanvasPersistence, useInkSettings
+│   │       └── objects/              # ObjectLayer, ObjectView, ObjectToolbar, ObjectEditors
 │   ├── tasks/                        # TasksClient, KanbanColumn, TaskCard, TaskModal
 │   ├── agenda/                       # AgendaClient — vista semanal de fechas límite
 │   ├── timer/                        # TimerProvider (motor global), TimerIndicator,
@@ -526,8 +618,11 @@ studyhub/
 │   │   ├── BaseModel.ts              # Clase base + ModelError
 │   │   ├── CategoryModel.ts          # DAO de categorías: CRUD + reglas de negocio
 │   │   ├── TaskModel.ts              # DAO de tareas: CRUD + subtareas + posición kanban
-│   │   ├── NoteModel.ts              # DAO de notas: CRUD + búsqueda full-text
-│   │   ├── FolderModel.ts            # DAO de carpetas: CRUD + orphan cleanup
+│   │   ├── NoteModel.ts              # DAO de páginas: CRUD + búsqueda full-text
+│   │   ├── NotebookModel.ts          # DAO de cuadernos: CRUD, orden, cuaderno por defecto
+│   │   ├── NotebookSectionModel.ts   # DAO de secciones: CRUD y orden dentro del cuaderno
+│   │   ├── HabitModel.ts             # DAO de hábitos: CRUD, archivar, orden, registros
+│   │   ├── FolderModel.ts            # Obsoleto: carpetas → cuadernos (migración 011)
 │   │   ├── SearchModel.ts            # Búsqueda global sobre notas y tareas
 │   │   ├── SessionModel.ts           # DAO de sesiones: CRUD + tiempo por tarea + stats
 │   │   └── index.ts                  # Barrel export de modelos y tipos Create/Update
@@ -539,7 +634,14 @@ studyhub/
 │   │   └── actions.ts                # requireUser() · parseInput() · ActionResult
 │   ├── stats.ts + stats.test.ts      # Métricas de estudio: fuente única, con tests
 │   ├── deadlines.ts + .test.ts       # Fechas límite leídas en la zona del usuario
-│   ├── offline.ts                    # Copia local de notas para leer sin conexión
+│   ├── habits.ts + .test.ts          # Métricas de hábitos: fuente única, con tests
+│   ├── clock.ts + .test.ts           # Reloj de Colombia: desfase con el servidor
+│   ├── ink/                          # Tinta: geometría, borrador, simplificación,
+│   │                                 #   reconocimiento de formas, historial, fusión
+│   ├── canvas/                       # Formas y gráficas: modelo, transformaciones, SVG
+│   ├── math/expression.ts            # Analizador seguro de funciones y = f(x)
+│   ├── editor/format.ts              # Reglas de formato de texto (tamaños, fuentes)
+│   ├── offline.ts                    # Copia local del texto de las páginas (sin conexión)
 │   ├── types.ts                      # Interfaces y tipos TypeScript compartidos
 │   └── utils.ts                      # cn() y utilidades
 │
@@ -548,8 +650,8 @@ studyhub/
 │
 ├── public/
 │   ├── studyhub.wsdl                 # Definición WSDL del servicio SOAP
-│   ├── sw.js                         # Service worker (v3): precachea la página offline
-│   ├── offline.html                  # Sin conexión: lista los apuntes guardados
+│   ├── sw.js                         # Service worker (v4): precachea la página offline
+│   ├── offline.html                  # Sin conexión: lista el texto de las páginas guardadas
 │   ├── icons/                        # icon-192.png, icon-512.png
 │   └── sounds/
 │       └── bell.wav                  # Sonido de notificación del temporizador
@@ -568,9 +670,11 @@ studyhub/
 │       ├── 006_task_sessions.sql             # study_sessions.task_id + política cruzada
 │       ├── 007_global_search.sql             # search_everything() + índice de tareas
 │       ├── 008_onboarding.sql                # Siembra de la cuenta nueva (trigger)
-│       └── 009_study_insights.sql            # Estimación, calidad de sesión y Pomodoro
+│       ├── 009_study_insights.sql            # Estimación, calidad de sesión y Pomodoro
+│       ├── 010_habits.sql                    # habits + habit_logs (Desarrollo personal)
+│       └── 011_notebooks.sql                 # Cuadernos, secciones, papel y tinta (note_canvas)
 │
-├── markdown/Context.md         # Documento de contexto de la aplicación
+├── markdown/Claude.md          # Documento de arquitectura y convenciones (referencia canónica)
 ├── proxy.ts                    # Refresco de sesión en el borde (matcher explícito)
 ├── vitest.config.mts           # Configuración de las pruebas (zona horaria fija)
 ├── .env.example                # Plantilla de variables de entorno
@@ -593,16 +697,55 @@ studyhub/
 
 ### Notas
 
-Permite crear, editar y organizar notas con formato enriquecido.
+Cuadernos digitales al estilo OneNote: **Cuaderno → Sección → Página**. Cada página es un
+lienzo donde conviven el texto escrito con teclado, la tinta del lápiz y los objetos
+insertados.
 
-**Funcionalidades:**
-- Editor Tiptap con toolbar completa: negrita, cursiva, encabezados H1–H3, código en línea, bloques de código con resaltado (lowlight), listas ordenadas/desordenadas, checklists (TaskList), enlaces e imágenes.
-- Organización en **carpetas** con contador de notas por carpeta (notas sin carpeta = "Inbox").
-- Sistema de **tags** con filtro por chip seleccionable.
-- **Búsqueda full-text en español** resuelta en el servidor: `NoteModel.search()` llama a la función `search_everything` (migración 007), que usa el índice GIN sobre título y texto plano. Antes se filtraba en memoria sobre las notas ya descargadas.
-- **Autoguardado** con debounce (sin botón de guardar explícito) e indicador Guardado/Guardando.
-- Subida de imágenes directamente a **Supabase Storage** (bucket `notes-images`).
-- Copia local de las últimas notas para **leerlas sin conexión** (`OfflineNotesCache`).
+**Organización:**
+- `/notes`: cuadrícula de cuadernos, cada uno con un icono de **cuaderno argollado** del color elegido, su número de secciones y páginas y la última edición. Crear, renombrar, recolorear (12 colores o hexadecimal) y eliminar con confirmación.
+- `/notes/cuaderno/[id]`: **pestañas de secciones** de colores, reordenables arrastrando, y la lista de páginas. «Nueva página» pregunta el tipo de papel con vista previa.
+- En la página: migas de pan «Cuaderno › Sección › Página», panel lateral con las páginas de la sección y «Mover a…» otra sección.
+- **Etiquetas** y **búsqueda full-text en español** sobre todos los cuadernos (función `search_everything`, migración 007), indicando el cuaderno y la sección de cada resultado.
+- Las carpetas antiguas se convirtieron en cuadernos (migración 011), sin perder ninguna nota.
+
+**Texto — pestaña Inicio** (paridad con OneNote): tipo de letra (Roboto, Arial, Georgia,
+Times New Roman, Verdana, Courier New y la manuscrita Caveat), tamaño de 8 a 72 pt, negrita,
+cursiva, subrayado, tachado, subíndice, superíndice, color de texto y de resaltado, borrar
+formato, encabezados H1–H3, listas con viñetas, numeradas y de verificación, sangría,
+alineación, interlineado, citas, código y enlaces. Atajos estándar (Ctrl+B, Ctrl+I, Ctrl+U,
+Ctrl+Mayús+> / <, Tab para sangrar). En papel rayado, el texto cae sobre los renglones.
+
+**Escritura con lápiz — pestaña Dibujar:**
+- Funciona con S Pen, Apple Pencil, Surface Pen y Wacom mediante Pointer Events (sin APIs propietarias), y también con ratón y dedo.
+- Bolígrafo sensible a la presión, lápiz de grafito, pluma caligráfica, marcador y resaltador; grosor de 0,5 a 24 px, 16 colores, personalizado y recientes, opacidad y 4 lápices favoritos.
+- **Rechazo de palma**: con «Dibujar solo con el lápiz» (se activa solo al detectar un lápiz), el dedo desplaza y hace zoom con pellizco.
+- El **botón lateral** o el extremo borrador del lápiz borran mientras se mantienen. Tocar la página con el lápiz en modo texto pasa a dibujo.
+- Borrador por trazo y por área, **lazo** para mover, escalar, recolorear, duplicar o borrar, regla para rectas y deshacer/rehacer (Ctrl+Z / Ctrl+Y).
+- **Conversión a forma**: dibuja una línea, un rectángulo, una elipse o un triángulo y deja el lápiz quieto medio segundo para convertirlo en una forma limpia.
+
+**Formas y gráficas — pestaña Insertar:**
+- Nueve formas (línea, flecha, rectángulo, rectángulo redondeado, elipse, triángulo, rombo, estrella y llamada de texto) con color de borde y relleno, grosor, línea continua, discontinua o punteada y texto interior. Se mueven, redimensionan y giran con controladores.
+- **Gráfica de datos** (barras, líneas o circular) desde una tabla editable de hasta 12 filas y 3 series.
+- **Plano cartesiano** con rangos y cuadrícula configurables, y **gráficas de función** y = f(x) (hasta 4 por plano) con un analizador matemático propio que no usa `eval`.
+- Tablas, imágenes (Supabase Storage, bucket `notes-images`), enlaces y líneas horizontales.
+
+**Papel:** en blanco, rayado (con margen rojo opcional), cuadriculado o punteado, con separación ajustable y color blanco, crema o gris oscuro. El papel es claro aunque la app esté en modo oscuro, como un cuaderno real.
+
+**Guardado:** el texto se guarda solo (1 s) y la tinta y los objetos también (1,5 s, en `note_canvas`), con un indicador común. Si la misma página está abierta en dos pestañas, los cambios se **combinan** en vez de pisarse. El texto de las formas y gráficas entra en la búsqueda.
+
+En tablet, los botones de la cinta miden al menos 44 × 44 px y la cinta puede fijarse arriba o abajo. Para probar el lápiz desde la tablet, ver [Pruebas](#pruebas).
+
+---
+
+### Desarrollo personal
+
+Tracker de hábitos en `/desarrollo-personal`.
+
+- Hábitos **de sí o no** («Meditar») o **cuantitativos** con meta y unidad («8 vasos de agua»), con días programados y fecha de inicio. Se pueden editar, archivar (conservando el historial), restaurar, eliminar y reordenar arrastrando.
+- **Tarjetas** «Hoy», «Esta semana», «Este mes» y «Este año», con la comparación frente al periodo anterior.
+- **Cuadrícula mensual**: un toque marca el día; en los cuantitativos se escribe el valor y la celda se rellena en proporción (6 de 8 vasos = 75 %). Racha actual por hábito, % mensual por hábito y % diario de todos. Accesible con teclado (flechas) y lector de pantalla.
+- **Gráfica** de cumplimiento (semana, mes o año) y **mapa de calor** anual.
+- Reglas: los días no programados y los futuros no cuentan ni a favor ni en contra, y no rompen la racha. Todas las métricas salen de `lib/habits.ts`.
 
 ---
 
@@ -688,7 +831,13 @@ desde cualquier pantalla.
 
 Resumen del día al entrar: progreso frente a la meta diaria y racha (`TodayStats`), tareas
 que vencen hoy o están vencidas (`DueToday`), lo urgente e importante pendiente, las últimas
-notas y accesos directos para empezar a estudiar.
+páginas y accesos directos para empezar a estudiar.
+
+Junto al saludo, la **hora exacta de Colombia** (`ColombiaClock`): `HH:MM:SS` en
+`America/Bogota` aunque el dispositivo esté en otra zona, y corregida aunque su reloj vaya
+adelantado o atrasado. Toma la hora de `/api/time`, compensa la mitad del tiempo de ida y
+vuelta, se resincroniza cada 10 minutos y al volver a la pestaña, y el segundero cambia
+justo en el cambio de segundo.
 
 ---
 
@@ -701,8 +850,8 @@ CRUD de materias/áreas compartidas entre tareas y sesiones (listar, crear, reno
 ### PWA y modo sin conexión
 
 - **Instalable:** manifest con iconos, capturas para los dos factores de forma (`app/screenshots/[variant]`) y accesos directos. `InstallPrompt` captura `beforeinstallprompt` y ofrece la instalación desde la interfaz, en lugar de dejarla escondida en el menú del navegador.
-- **Service worker** (`public/sw.js`, caché `studyhub-v3`): precachea la página de respaldo y la sirve cuando falla una navegación. El HTML de las rutas autenticadas **no se cachea a propósito** — depende de la sesión y servirlo de caché podría mostrar datos de otra cuenta.
-- **Apuntes sin conexión:** `lib/offline.ts` guarda en el navegador hasta 50 notas recientes (8000 caracteres cada una) y `public/offline.html` —HTML estático— las lista y las deja leer. La copia se marca con el id del usuario y se borra al cerrar sesión.
+- **Service worker** (`public/sw.js`, caché `studyhub-v4`): precachea la página de respaldo y la sirve cuando falla una navegación. El HTML de las rutas autenticadas **no se cachea a propósito** — depende de la sesión y servirlo de caché podría mostrar datos de otra cuenta.
+- **Apuntes sin conexión:** `lib/offline.ts` guarda en el navegador el **texto** de hasta 50 páginas recientes (8000 caracteres cada una) al abrir los cuadernos, y `public/offline.html` —HTML estático— las lista y las deja leer. **La tinta, las formas y las gráficas no se guardan sin conexión**; la página lo avisa. La copia se marca con el id del usuario y se borra al cerrar sesión.
 
 ---
 
@@ -750,6 +899,8 @@ cp .env.example .env.local
 # supabase/migrations/007_global_search.sql
 # supabase/migrations/008_onboarding.sql
 # supabase/migrations/009_study_insights.sql
+# supabase/migrations/010_habits.sql
+# supabase/migrations/011_notebooks.sql
 
 # 5. Iniciar el servidor de desarrollo
 npm run dev
@@ -798,7 +949,7 @@ Las claves se encuentran en el dashboard de Supabase en **Settings → API**.
 
 ## Base de datos
 
-El esquema se construye en **nueve migraciones** ejecutadas en orden. Todas las tablas tienen
+El esquema se construye en **once migraciones** ejecutadas en orden. Todas las tablas tienen
 **Row Level Security (RLS)** activado: cada usuario solo puede leer y escribir sus propios
 registros.
 
@@ -808,8 +959,8 @@ registros.
 |-------|-------------|
 | `profiles` | Perfil extendido del usuario (creado por trigger `handle_new_user`) |
 | `categories` | Categorías personalizadas con color y nombre |
-| `folders` | Carpetas para organizar notas |
-| `notes` | Notas con contenido JSON (Tiptap), texto plano para búsqueda, carpeta y tags |
+| `folders` | Carpetas para organizar notas (obsoleta desde la 011: se convirtieron en cuadernos) |
+| `notes` | Notas con contenido JSON (Tiptap), texto plano para búsqueda, carpeta y tags (desde la 011, cada nota es una página de una sección) |
 | `tasks` | Tareas con cuadrante Eisenhower, deadline, posición y estado |
 | `subtasks` | Subtareas anidadas dentro de una tarea |
 | `study_sessions` | Sesiones de estudio con duración, modo y categoría |
@@ -880,6 +1031,32 @@ sembrar una cuenta de pruebas a mano).
   alta mintiendo sobre el modo, y el historial no podía distinguir lo cronometrado de lo
   recordado.
 
+### `010_habits.sql` — Desarrollo personal
+
+- `habits`: nombre (1–80, recortado), color hex, icono, `kind` (`boolean` · `quantity`),
+  `target_value` con **CHECK cruzado** (obligatorio y > 0 en los cuantitativos, nulo en los
+  de sí/no), unidad, `schedule_days` (0 = domingo … 6 = sábado, no vacío), `start_date`
+  (por defecto hoy en Bogotá), `archived_at` y `position`.
+- `habit_logs`: `log_date` es **`date`**, el día de calendario del usuario, nunca
+  `timestamptz` (así una marca de las 19:30 en Colombia no cae en el día siguiente). `value`
+  ≥ 0 y `UNIQUE (habit_id, log_date)`, que permite el `upsert` idempotente.
+- RLS granular como en la 005; en `habit_logs` se comprueba además que el hábito sea del
+  usuario. Va en una transacción y es reejecutable.
+
+### `011_notebooks.sql` — De carpetas a cuadernos, papel y tinta
+
+- Tablas `notebooks`, `notebook_sections` y `note_canvas` (tinta y objetos en `jsonb`, con
+  `page_height` y `version` para detectar escrituras concurrentes), y el enum `paper_type`.
+- `notes` gana `section_id`, `paper_type`, `paper_spacing` (16–64, por defecto 32) y
+  `position`.
+- **Traspaso sin pérdida**: cada carpeta pasa a ser un cuaderno con su nombre y color y una
+  sección «General» con sus notas; las notas sin carpeta van a «Notas rápidas › General»,
+  creado solo para quien las tiene. Después `section_id` pasa a `NOT NULL`.
+- Un trigger `BEFORE INSERT` asigna la sección por defecto a una página que llegue sin
+  sección (lo necesita la nota de bienvenida de la 008).
+- **No borra** `folders` ni `notes.folder_id`: quedan obsoletas hasta confirmar el traspaso.
+  Es idempotente (`legacy_folder_id` evita duplicar cuadernos) y va en una transacción.
+
 ---
 
 ## Scripts disponibles
@@ -901,13 +1078,20 @@ con Playwright sobre la app en `localhost:3000` y guarda capturas en `.screensho
 
 ## Pruebas
 
-Las pruebas cubren la **lógica pura** del proyecto: los dos módulos donde un error es
+Las pruebas cubren la **lógica pura** del proyecto: los módulos donde un error es
 silencioso y no lo revela ninguna pantalla en blanco.
 
 | Archivo | Qué protege |
 |---|---|
 | `lib/stats.test.ts` | Métricas de estudio: minutos por día, racha, promedio, totales por categoría |
 | `lib/deadlines.test.ts` | Lectura de fechas límite: vencida, hoy, mañana, próxima |
+| `lib/habits.test.ts` | Hábitos: días libres que no penalizan, cumplimiento parcial, archivado a mitad de mes, cambio de mes y de año, regresión de las 19:30 |
+| `lib/clock.test.ts` | Reloj de Colombia: desfase con el servidor y formato en otra zona horaria |
+| `lib/ink/ink.test.ts` | Tinta: simplificación, cajas, impacto y división del borrador, serialización, historial, fusión entre pestañas |
+| `lib/canvas/canvas.test.ts` | Formas y gráficas: validación, redimensionar y girar, lazo, trazados SVG, reconocimiento de formas a mano alzada |
+| `lib/math/expression.test.ts` | Funciones y = f(x): precedencia, multiplicación implícita, errores en español y rechazo de todo lo que no sea matemática |
+| `lib/editor/format.test.ts` | Formato de texto: tamaños en puntos, tipos de letra, interlineado y sangría |
+| `lib/models/NotebookModel.test.ts` | Contadores de secciones y páginas por cuaderno |
 
 Ambos casos tienen la misma raíz —mezclar zonas horarias— con el signo cambiado: una sesión
 de estudio es un instante real que hay que **agrupar en la zona local**, mientras que una
@@ -918,6 +1102,19 @@ sin detectar ninguna de las dos regresiones.
 ```bash
 npm test
 ```
+
+### Probar el lápiz desde una tablet
+
+El lápiz solo se prueba de verdad en el dispositivo. Con el equipo y la tablet en la misma red:
+
+```bash
+npm run dev -- -H 0.0.0.0
+# En la tablet: http://<IP-del-equipo>:3000  (la IP sale con ipconfig o ip addr)
+```
+
+En `http://` por IP no existe `crypto.randomUUID`; los ids de trazos y objetos tienen un
+respaldo propio (`lib/ink/ids.ts`). Si Windows bloquea la conexión, permite Node.js en el
+firewall para redes privadas.
 
 ---
 
@@ -932,6 +1129,11 @@ npm test
 - **Guard de rutas en dos capas:** `proxy.ts` refresca la cookie y redirige en las rutas de su `matcher`; `app/(app)/layout.tsx` obtiene el usuario y redirige a `/login` si no hay sesión. El límite real lo ponen las políticas RLS, no la redirección.
 - **SOAP autenticado:** el `POST /api/soap` exige sesión y deriva el usuario de la cookie. El `userId` del envelope solo se acepta si coincide con el de la sesión; si no, `soap:Fault`. Los mensajes de error del servicio se devuelven, pero los de Postgres solo se registran en el servidor, porque describen el esquema.
 - **Búsqueda con la entrada como parámetro:** el término de búsqueda llega a `search_everything` como argumento y se sanea en SQL, no se interpola en la consulta. La función es `SECURITY INVOKER`, así que sigue sujeta a RLS.
+- **Funciones y = f(x) sin `eval`:** la expresión que escribe el usuario se analiza con un
+  analizador propio que solo sabe hacer aritmética y llamar a una lista fija de funciones de
+  `Math`; cualquier otra cosa es un error de sintaxis.
+- **Datos de la tinta validados al leer:** trazos y objetos que llegan de `note_canvas` se
+  validan campo a campo; lo corrupto se descarta en vez de romper la página.
 - **Caché offline acotada:** la copia local de notas se marca con el id del usuario —la de otra cuenta se ignora y se borra— y se limpia al cerrar sesión. El HTML de las rutas autenticadas no se guarda en el service worker.
 
 ---
@@ -947,7 +1149,7 @@ npm test
 ### Consideraciones post-deploy
 
 - Agregar el dominio de Vercel en Supabase: **Authentication → URL Configuration → Site URL** (necesario para los enlaces de recuperación de contraseña).
-- Ejecutar en el proyecto de producción **las nueve migraciones** en orden. Sin la 007 la paleta de comandos falla al llamar a `search_everything`.
+- Ejecutar en el proyecto de producción **las once migraciones** en orden. Sin la 007 la paleta de comandos falla al llamar a `search_everything`; sin la 010 y la 011, Desarrollo personal y las notas no cargan.
 - Verificar que las políticas RLS estén activas desde el dashboard de Supabase.
 - Actualizar la URL del servicio SOAP en `public/studyhub.wsdl` (elemento `<soap:address location="..."/>`), que apunta a `http://localhost:3000/api/soap`.
 
@@ -966,9 +1168,17 @@ npm test
 | Sesiones de estudio ligadas a una tarea | ✅ Implementado |
 | Autenticación por sesión en el servicio SOAP | ✅ Implementado |
 | Pruebas automatizadas de la lógica de estadísticas y fechas | ✅ Implementado (Vitest) |
-| Lectura de apuntes sin conexión | 🟡 Parcial — se guardan las 50 notas más recientes; no hay escritura offline |
+| Cuadernos, secciones y páginas (migración desde carpetas) | ✅ Implementado |
+| Escritura con lápiz, formas y gráficas en las páginas | ✅ Implementado |
+| Formato de texto con paridad con OneNote | ✅ Implementado |
+| Tracker de hábitos (Desarrollo personal) | ✅ Implementado |
+| Hora exacta de Colombia en el dashboard | ✅ Implementado |
+| Lectura de apuntes sin conexión | 🟡 Parcial — solo el **texto** de las 50 páginas más recientes; la tinta, las formas y las gráficas no se guardan sin conexión, y no hay escritura offline |
+| Reconocimiento de escritura a mano (convertir tinta en texto) | Fuera del alcance — la tinta no se busca; el texto de formas y gráficas sí |
+| Colaboración en tiempo real sobre una misma página | Fuera del alcance — dos pestañas se combinan al guardar, pero no en directo |
+| Eliminar la tabla `folders` y `notes.folder_id` | Pendiente — obsoletas desde la 011; se borrarán cuando se confirme el traspaso a cuadernos |
 | Sincronización offline (escribir sin conexión y resolver conflictos) | No implementado |
-| Exportación de notas a PDF / Markdown | No implementado |
+| Exportación de cuadernos a PDF / Markdown | Mejora futura |
 | Compartir notas entre usuarios | No implementado |
 | WS-Security en el servicio SOAP | No implementado (la autenticación es por cookie de sesión) |
 | Operaciones de escritura vía SOAP (crear/actualizar) | No implementado |

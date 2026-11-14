@@ -1,7 +1,8 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import type { InkTool } from '@/lib/types';
+import type { InkTool, LineStyle } from '@/lib/types';
+import { LINE_STYLES } from '@/lib/canvas/objects';
 import { MAX_SIZE, MIN_SIZE, TOOL_DEFAULTS, type DrawTool, INK_TOOLS } from '@/lib/ink/tools';
 import type { PaperColor } from '../paper';
 
@@ -31,6 +32,19 @@ export interface InkSettings {
   ruler: boolean;
   paperColor: PaperColor;
   paperMargin: boolean;
+  /** Dónde se fija la cinta: arriba (por defecto) o abajo, cómodo en tablet. */
+  ribbonDock: 'top' | 'bottom';
+  /** Ofrecer convertir un trazo en forma al mantener el lápiz quieto. */
+  shapeRecognition: boolean;
+  /** Estilo con el que se dibujan las formas nuevas (el último usado). */
+  shapeStyle: ShapeStyle;
+}
+
+export interface ShapeStyle {
+  stroke: string;
+  fill: string | null;
+  strokeWidth: number;
+  lineStyle: LineStyle;
 }
 
 const KEY = 'studyhub_ink_settings';
@@ -55,6 +69,9 @@ function defaults(): InkSettings {
     ruler: false,
     paperColor: 'white',
     paperMargin: true,
+    ribbonDock: 'top',
+    shapeRecognition: true,
+    shapeStyle: { stroke: '#1a1a1a', fill: null, strokeWidth: 2, lineStyle: 'solid' },
   };
 }
 
@@ -95,6 +112,14 @@ function load(): InkSettings {
     ruler: false, // La regla no se recuerda: arrancar con ella activa desconcierta.
     paperColor: s.paperColor === 'cream' || s.paperColor === 'dark' ? s.paperColor : 'white',
     paperMargin: typeof s.paperMargin === 'boolean' ? s.paperMargin : base.paperMargin,
+    ribbonDock: s.ribbonDock === 'bottom' ? 'bottom' : 'top',
+    shapeRecognition: typeof s.shapeRecognition === 'boolean' ? s.shapeRecognition : base.shapeRecognition,
+    shapeStyle: {
+      stroke: typeof s.shapeStyle?.stroke === 'string' && HEX.test(s.shapeStyle.stroke) ? s.shapeStyle.stroke : base.shapeStyle.stroke,
+      fill: typeof s.shapeStyle?.fill === 'string' && HEX.test(s.shapeStyle.fill) ? s.shapeStyle.fill : null,
+      strokeWidth: clampSize(s.shapeStyle?.strokeWidth, base.shapeStyle.strokeWidth),
+      lineStyle: LINE_STYLES.includes(s.shapeStyle?.lineStyle as LineStyle) ? (s.shapeStyle!.lineStyle as LineStyle) : 'solid',
+    },
   };
 }
 

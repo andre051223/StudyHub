@@ -15,16 +15,22 @@ contexto universitario debe considerarse obsoleta y no forma parte del proyecto.
 
 ## 1. Qué es StudyHub
 
-Aplicación web full-stack para estudiantes y autodidactas que **centraliza tres herramientas
+Aplicación web full-stack para estudiantes y autodidactas que **centraliza las herramientas
 del flujo de estudio diario** en una sola experiencia:
 
-1. **Notas** — apuntes con editor enriquecido, organizados en carpetas y con búsqueda.
+1. **Notas** — cuadernos al estilo OneNote (Cuaderno → Sección → Página). Cada página es un
+   lienzo mixto: texto con teclado (Tiptap, formato completo), tinta con lápiz (S Pen, Apple
+   Pencil, Surface Pen, Wacom, ratón o dedo), formas y gráficas, sobre papel en blanco,
+   rayado, cuadriculado o punteado.
 2. **Tareas** — gestión por prioridad con la matriz de Eisenhower (Kanban de 4 cuadrantes).
-3. **Temporizador** — sesiones de estudio (cuenta regresiva o cronómetro) con historial,
-   estadísticas y metas.
+3. **Temporizador** — sesiones de estudio (cuenta regresiva, cronómetro o Pomodoro) con
+   historial, estadísticas y metas.
+4. **Desarrollo personal** — tracker de hábitos (sí/no o con meta numérica) con métricas
+   diaria, semanal, mensual y anual, rachas y mapa de calor.
 
-El producto se apoya en un **dashboard** de resumen, **categorías/materias** compartidas entre
-tareas y sesiones, **modo claro/oscuro**, y capacidades **PWA** (instalable, service worker).
+El producto se apoya en un **dashboard** de resumen (con la hora exacta de Colombia),
+**categorías/materias** compartidas entre tareas y sesiones, una **agenda** de fechas límite,
+**modo claro/oscuro**, y capacidades **PWA** (instalable, service worker, lectura sin conexión).
 
 La app está en español y su color de marca es el verde `#67b31f`.
 
@@ -41,10 +47,12 @@ La app está en español y su color de marca es el verde `#67b31f`.
 | Base de datos | **Supabase (Postgres)** | RLS en todas las tablas |
 | Auth | **Supabase Auth** (email + password) | `@supabase/ssr` (no usar `auth-helpers`) |
 | Cliente DB | `@supabase/supabase-js` + `@supabase/ssr` | |
-| Editor rich text | **Tiptap 3** | StarterKit, Heading, CodeBlockLowlight, Image, Link, TaskList/TaskItem, Placeholder |
+| Editor rich text | **Tiptap 3** (3.22.4) | StarterKit (ya trae Heading, Link, Underline, Strike, listas y deshacer: **no registrarlos aparte**), CodeBlockLowlight, Image, TaskList/TaskItem, Placeholder, text-style (TextStyle, FontFamily, FontSize, Color), Highlight, TextAlign, Subscript, Superscript, TableKit, y tres extensiones propias (ver §5.8) |
 | Resaltado de código | `lowlight` | usado por CodeBlockLowlight |
-| Gráficas | **Recharts 3** | estadísticas del timer y dashboard |
-| Drag & drop | **@dnd-kit** (core, sortable, utilities) | Kanban de tareas |
+| Tinta | **perfect-freehand** (MIT) | trazos con presión; la pluma caligráfica es propia (`lib/ink/calligraphy.ts`) |
+| Expresiones y = f(x) | analizador propio (`lib/math/expression.ts`) | sin `eval` ni dependencia; ver §5.8 |
+| Gráficas | **Recharts 3** | estadísticas del timer, hábitos y gráficas de datos de las páginas |
+| Drag & drop | **@dnd-kit** (core, sortable, utilities) | Kanban, orden de hábitos, cuadernos y secciones |
 | Iconos | **lucide-react** | |
 | Validación | **Zod 4** | inputs y route handlers |
 | Formularios | **react-hook-form 7** + `@hookform/resolvers` | |
@@ -107,6 +115,11 @@ Tokens principales (light por defecto; el tema oscuro redefine las superficies):
 - `color-scheme` se ajusta por tema para que controles nativos (`<select>`, date pickers,
   scrollbar, autofill) se pinten con el esquema correcto.
 - Tipografía: **Roboto** vía `next/font/google` (variable `--font-roboto`), pesos 300/400/500/700.
+  **Caveat** (manuscrita, `--font-caveat`, sin precarga) solo para el texto de las páginas.
+- El **papel de las páginas no sigue el tema**: es claro por defecto aunque la app esté en
+  oscuro, como un cuaderno real (puede elegirse blanco, crema o gris oscuro). El texto, la
+  tinta y los ejes de las gráficas toman el color del papel (`PAPER_PALETTE` en
+  `components/notes/paper.ts`), no `--color-text`. El marco de la aplicación sí sigue el tema.
 - Espaciado generoso, radios suaves, sombras sutiles, hover con `translateY` leve.
 - El verde primario es el color de acción; usarlo como acento, no saturar la interfaz.
 - Estilos del editor Tiptap (`.ProseMirror …`) viven también en `globals.css`.
@@ -133,9 +146,14 @@ StudyHub/
 │   │   ├── tasks/actions.ts          # Server Actions de tareas y subtareas
 │   │   ├── timer/actions.ts          # Server Actions de sesiones y metas
 │   │   ├── profile/actions.ts        # Server Action de perfil
+│   │   ├── desarrollo-personal/
+│   │   │   ├── page.tsx              # Tracker de hábitos (carga inicial)
+│   │   │   └── actions.ts            # Server Actions de hábitos
 │   │   ├── notes/
-│   │   │   ├── page.tsx              # Lista de carpetas/notas
-│   │   │   └── [noteId]/page.tsx     # Editor de nota individual (Tiptap)
+│   │   │   ├── page.tsx              # Cuadrícula de cuadernos + búsqueda y tags
+│   │   │   ├── actions.ts            # Server Actions de cuadernos, secciones y mover página
+│   │   │   ├── cuaderno/[notebookId]/page.tsx  # Pestañas de secciones + lista de páginas
+│   │   │   └── [noteId]/page.tsx     # Página: texto + tinta + objetos (cinta tipo OneNote)
 │   │   ├── tasks/page.tsx            # Kanban Eisenhower
 │   │   ├── timer/page.tsx            # Temporizador + historial + stats + metas
 │   │   ├── categories/
@@ -146,8 +164,12 @@ StudyHub/
 │   │   ├── categories/route.ts       ·  categories/[id]/route.ts
 │   │   ├── tasks/route.ts            ·  tasks/[id]/route.ts
 │   │   ├── notes/route.ts            ·  notes/[id]/route.ts
-│   │   ├── folders/route.ts         ·  folders/[id]/route.ts
-│   │   ├── sessions/route.ts
+│   │   ├── notebooks/route.ts        ·  notebooks/[id]/route.ts
+│   │   ├── sections/route.ts         ·  sections/[id]/route.ts   (?notebook_id=)
+│   │   ├── habits/route.ts           ·  habits/[id]/route.ts
+│   │   ├── folders/route.ts          ·  folders/[id]/route.ts    # OBSOLETA (ver §6.1)
+│   │   ├── sessions/route.ts         ·  sessions/[id]/route.ts
+│   │   ├── time/route.ts             # Hora del servidor (reloj de Colombia), no-store
 │   │   └── soap/route.ts             # Endpoint SOAP (GET=WSDL, POST=operación)
 │   ├── icons/                        # icon-192, icon-512 (PWA) y timer (ventana flotante)
 │   ├── icon.tsx / apple-icon.tsx     # Favicons generados
@@ -158,9 +180,18 @@ StudyHub/
 │   └── globals.css                   # Tokens de tema + estilos Tiptap
 ├── components/
 │   ├── agenda/                       # AgendaClient (vista semanal de fechas límite)
-│   ├── dashboard/                    # TodayStats, DueToday, LocalDate
+│   ├── dashboard/                    # TodayStats, DueToday, LocalDate, ColombiaClock
+│   ├── habits/                       # HabitsClient, HabitTracker, HabitMetricCards, HabitChart,
+│   │                                 # HabitHeatmap, HabitList, HabitFormModal, HabitQuantityPopover
 │   ├── landing/                      # ShowcaseSection, mockups
-│   ├── notes/                        # NotesClient, NoteEditor
+│   ├── notes/                        # NotesClient (cuadernos), NotebookClient (secciones y
+│   │   │                             # páginas), NoteEditor (página), SpiralNotebookIcon,
+│   │   │                             # PaperPickerModal, NotebookFormModal, SectionFormModal
+│   │   ├── editor/                   # Cinta de texto: extensions.ts, HomeToolbar, InsertToolbar
+│   │   │                             # (+ TableToolbar), ColorMenu, LinkMenu, ribbon.tsx
+│   │   └── canvas/                   # InkWorkspace (cinta + modos), NotePage (capas y punteros),
+│   │       │                         # PenToolbar, PaperMenu, useCanvasPersistence, useInkSettings
+│   │       └── objects/              # ObjectLayer, ObjectView, ObjectToolbar, ObjectEditors
 │   ├── tasks/                        # TasksClient, KanbanColumn, TaskCard, TaskModal
 │   ├── timer/                        # TimerProvider (motor global), TimerClient, TimerIndicator,
 │   │                                 # MiniTimer, SessionHistory, StudyStats, StudyGoals
@@ -174,7 +205,10 @@ StudyHub/
 │   │   └── middleware.ts             # updateSession(): refresco de sesión + guard de rutas
 │   ├── models/                       # Capa de modelos OOP (ver §5)
 │   │   ├── BaseModel.ts              # Clase base + ModelError
-│   │   ├── CategoryModel.ts · TaskModel.ts · FolderModel.ts · NoteModel.ts · SessionModel.ts
+│   │   ├── CategoryModel.ts · TaskModel.ts · NoteModel.ts · SessionModel.ts
+│   │   ├── HabitModel.ts             # Hábitos + lectura de registros
+│   │   ├── NotebookModel.ts · NotebookSectionModel.ts  # Cuadernos y secciones
+│   │   ├── FolderModel.ts            # OBSOLETO (carpetas → cuadernos, migración 011)
 │   │   ├── SearchModel.ts            # Búsqueda global (RPC search_everything)
 │   │   └── index.ts                  # Reexporta modelos y sus tipos Create/Update
 │   ├── services/
@@ -187,13 +221,23 @@ StudyHub/
 │   ├── stats.test.ts                 # Tests de lib/stats.ts (vitest)
 │   ├── deadlines.ts                  # Lectura de tasks.deadline (fecha de calendario en UTC)
 │   ├── deadlines.test.ts             # Tests de lib/deadlines.ts (vitest)
-│   ├── offline.ts                    # Copia local de las notas para leerlas sin conexión
+│   ├── habits.ts + .test.ts          # ÚNICA fuente de las métricas de hábitos (ver §5.7)
+│   ├── clock.ts + .test.ts           # Reloj de Colombia: desfase con el servidor, formato
+│   ├── ink/                          # Tinta, funciones puras (ver §5.8): points, geometry,
+│   │                                 # simplify, eraser, calligraphy, recognize, history,
+│   │                                 # merge, serialize, tools, ids + ink.test.ts
+│   ├── canvas/                       # Objetos de la página: objects, transform, shapes
+│   │                                 # + canvas.test.ts
+│   ├── math/expression.ts + .test.ts # Analizador seguro de y = f(x)
+│   ├── editor/format.ts + .test.ts   # Reglas de formato de texto (tamaños, fuentes, sangría)
+│   ├── offline.ts                    # Copia local del texto de las páginas (sin conexión)
 │   ├── types.ts                      # Tipos de dominio compartidos (Profile, Note, Task, …)
 │   └── utils.ts                      # cn() y utilidades
 ├── hooks/
 │   └── useMediaQuery.ts              # Suscripción a media queries (rejilla 2×2 del Kanban)
 ├── public/
 │   ├── studyhub.wsdl                 # Contrato del servicio SOAP
+│   ├── sw.js · offline.html          # Service worker (caché studyhub-v4) y página sin conexión
 │   └── sounds/bell.wav               # Sonido al completar una sesión
 ├── proxy.ts                          # Middleware raíz (nombre de Next 16) → updateSession()
 ├── vitest.config.mts                 # Config de tests (fija TZ=America/Bogota)
@@ -201,6 +245,7 @@ StudyHub/
     └── migrations/                   # 001_initial · 002_categories_constraints · 003_user_goals
                                       # 004_stopwatch_mode · 005_data_integrity
                                       # 006_task_sessions · 007_global_search · 008_onboarding
+                                      # 009_study_insights · 010_habits · 011_notebooks
 ```
 
 > Nota: **no hay `tailwind.config.ts`** (Tailwind v4 se configura vía `@theme` en
@@ -222,7 +267,9 @@ separación.**
    fallo. Exponen métodos como `findAllByUser`, `findById`, `create`, `update`, `delete`
    (y específicos, p. ej. `TaskModel.addSubtask`, `SessionModel.getStats`).
    Cada modelo declara sus tipos de entrada `CreateXInput` / `UpdateXInput`.
-   - `CategoryModel`, `TaskModel` (+ subtareas), `FolderModel`, `NoteModel`, `SessionModel`.
+   - `CategoryModel`, `TaskModel` (+ subtareas), `NoteModel`, `SessionModel`, `HabitModel`
+     (+ `findLogs`), `NotebookModel` (+ `ensureDefaultNotebook`, `findAllWithStats`),
+     `NotebookSectionModel`, `SearchModel`. `FolderModel` está **obsoleto** (§6.1).
    - Todas las queries filtran por `user_id`; RLS en la base es la segunda línea de defensa.
 
 2. **Esquemas de validación (`lib/api/schemas.ts`) — fuente única.**
@@ -270,8 +317,14 @@ llegaban a ejecutarse nunca. La regla ahora es explícita:
 | CRUD de categorías | **Server Action** (`categories/actions.ts`) | unicidad, longitud y color hex |
 | Marcar tarea completada, mover de cuadrante | Supabase directo | cambio de estado sin reglas; el viaje extra solo añadiría latencia al arrastre |
 | Marcar/borrar subtarea | Supabase directo | ídem |
-| Autoguardado de nota, subida de imágenes | Supabase directo | alta frecuencia (cada segundo al escribir) y Storage es del cliente |
-| Crear/borrar nota y carpeta | Supabase directo | solo aplica valores por defecto |
+| Crear/editar/archivar/restaurar/eliminar/reordenar hábito | **Server Action** (`desarrollo-personal/actions.ts`) | `HabitModel` recorta el nombre, valida la regla cruzada `kind`/`target_value` y los días programados |
+| Marcar un día o escribir el valor de un hábito | Supabase directo (`upsert` sobre `(habit_id, log_date)`) | alta frecuencia; actualización optimista que se revierte con un toast si falla. Los CHECK protegen los datos |
+| Crear/renombrar/recolorear/reordenar/eliminar cuaderno y sección | **Server Action** (`notes/actions.ts`) | longitudes, color hex, `position` y pertenencia del cuaderno padre |
+| Mover una página a otra sección | **Server Action** (`movePageAction`) | comprueba que la sección destino sea del usuario y recalcula `position` |
+| Crear/borrar página | Supabase directo (`components/notes/createPage.ts`) | solo aplica valores por defecto |
+| Autoguardado del texto de la página, subida de imágenes | Supabase directo | alta frecuencia (1 s tras escribir) y Storage es del cliente |
+| Autoguardado de tinta y objetos (`note_canvas`) | Supabase directo (`useCanvasPersistence`) | alta frecuencia (1,5 s tras el último trazo); control de versión optimista, ver §5.8 |
+| Cambiar el papel de una página | Supabase directo | flip de estado; lo valida `updatePaperSchema` y el CHECK de `paper_spacing` |
 
 **Al añadir una escritura nueva:** si toca una regla de negocio, va por Server Action y la
 regla vive en el modelo. Si es un flip de estado, va directa. Ante la duda, Server Action.
@@ -285,8 +338,14 @@ previsibles se modelan como datos. Helpers disponibles: `requireUser()`, `parseI
 7. **Métricas de estudio (`lib/stats.ts`) — fuente única.**
    Ver §5.6. **Ninguna pantalla debe calcular métricas de estudio por su cuenta.**
 
-**Tipos de dominio** compartidos en `lib/types.ts`: `Profile`, `Folder`, `Note`, `Task`,
-`Subtask`, `Category`, `TaskQuadrant`, `StudySession`, `StudyMode`, `TimerState`.
+8. **Métricas de hábitos (`lib/habits.ts`) — fuente única.** Ver §5.7.
+
+**Tipos de dominio** compartidos en `lib/types.ts`: `Profile`, `Note`, `Task`, `Subtask`,
+`Category`, `TaskQuadrant`, `StudySession`, `StudyMode`, `TimerState`, `Habit`, `HabitLog`,
+`HabitKind`, `Notebook`, `NotebookSection`, `PaperType`, `NoteCanvas`, `InkStroke`, `InkTool`,
+`CanvasObject` (unión discriminada por `type`: `shape` · `chart` · `cartesian`), `ShapeData`,
+`ShapeKind`, `LineStyle`, `ChartData`, `ChartType`, `CartesianData`. `Folder` y
+`Note.folder_id` quedan marcados `@deprecated`.
 
 ### 5.6 Métricas de estudio: `lib/stats.ts`
 
@@ -310,6 +369,77 @@ Las funciones son puras y reciben `now` por parámetro, así que se prueban con 
 Las sesiones para estadísticas se traen con `SessionModel.findForStats()` (último año, columnas
 mínimas), **no** con el `limit(50)` del historial: derivar la racha de esa ventana la cortaba
 en seco a partir de la sesión 51.
+
+### 5.7 Métricas de hábitos: `lib/habits.ts`
+
+Igual que `lib/stats.ts`: funciones puras que reciben `now`, con `lib/habits.test.ts`.
+**Ninguna pantalla calcula métricas de hábitos por su cuenta.**
+
+- **Día evaluable** (`isEvaluableDay`): está en `schedule_days`, es ≥ `start_date`, ≤ hoy
+  (local) y anterior a `archived_at`. Los días futuros y los no programados no cuentan, ni a
+  favor ni en contra.
+- **Cumplimiento de un día** (`completionOf`): `boolean` → 1 si `value = 1`; `quantity` →
+  `min(value / target_value, 1)` (parcial: 6 de 8 vasos = 75 %). «Cumplido» es llegar a 1.
+- **Diario** = promedio de los hábitos evaluables ese día. **Semanal, mensual y anual** =
+  suma de cumplimientos ÷ días evaluables del periodo (semana de lunes a domingo).
+- **Rachas** (`currentStreak`, `bestStreak`): solo días evaluables; un día no programado no
+  rompe la racha.
+- `log_date` es una fecha de calendario (`date`), nunca `timestamptz`, y se agrupa con
+  `localDayKey()`. Hay test de la regresión de las 19:30 en Colombia.
+
+### 5.8 Páginas: texto, tinta y objetos
+
+Una página (`/notes/[noteId]`) es un lienzo de **ancho lógico fijo** (`PAGE_WIDTH = 960`,
+`lib/ink/points.ts`) escalado con CSS. Texto, tinta y objetos comparten ese sistema de
+coordenadas, así la tinta no se descoloca al cambiar el tamaño de la ventana. Capas, de abajo
+arriba (`NotePage.tsx`): papel → resaltador → texto (Tiptap) → objetos (`ObjectLayer`) →
+tinta → trazo en curso → selección. La página crece sola (`page_height`).
+
+**Datos.** El texto vive en `notes.content` (Tiptap JSON). La tinta y los objetos viven
+aparte, en `note_canvas` (una fila por página), para que los listados y la búsqueda no
+carguen trazos. Trazo: `{ id, tool, color, size, opacity, points }` con
+`points = [x, y, presión, …]` redondeado a 1 decimal. Lo que llega de la base se valida
+campo a campo (`lib/ink/serialize.ts`, `lib/canvas/objects.ts`): un trazo u objeto corrupto
+se descarta en vez de romper la página.
+
+**Guardado (`useCanvasPersistence`).** Autoguardado 1,5 s después del último cambio, leyendo
+por `ref`. Control de versión optimista: `UPDATE … WHERE version = v`. Si otra pestaña guardó
+antes, se trae lo suyo y se **combina a tres bandas por id** (`lib/ink/merge.ts`), así no se
+pierde el trabajo de ninguna. Deshacer/rehacer con pila propia (`lib/ink/history.ts`, 100
+pasos), separada de la de Tiptap. Aviso a partir de 2 MB (`MAX_CANVAS_BYTES`).
+
+**Modos.** La pestaña de la cinta es el modo: «Dibujar» → tinta; el resto → texto y objetos.
+Pointer Events para lápiz, ratón y dedo (sin APIs propietarias): presión, `getCoalescedEvents`,
+rechazo de palma («Dibujar solo con el lápiz», automático al detectar `pointerType === 'pen'`),
+botón lateral o extremo borrador (`buttons & 2`, `buttons & 32`) como borrador temporal, y
+cambio automático a dibujo al tocar con el lápiz. Los ajustes del lápiz se recuerdan en
+`localStorage` (`studyhub_ink_settings`), con `try/catch`.
+
+**Texto (`components/notes/editor/`).** `buildEditorExtensions()` reúne las extensiones.
+Tres son propias: `Indent` (Tab / Mayús+Tab fuera de listas y tablas, `data-indent`),
+`LineSpacing` (múltiplos del renglón vía `--line-spacing`, para que el texto siga cayendo
+sobre las líneas) y `FontSizeStep` (Ctrl+Mayús+> / <). Las reglas puras están en
+`lib/editor/format.ts`. La barra se suscribe con `useEditorState`: en Tiptap 3 `useEditor` ya
+no vuelve a renderizar en cada transacción. **Ctrl+K no se usa en el editor**: es la paleta de
+comandos.
+
+**Objetos (`lib/canvas/`, `components/notes/canvas/objects/`).** `CanvasObject` es una caja sin
+rotar `(x, y, width, height)` girada `rotation` grados alrededor de su centro; las líneas
+tienen `height = 0`. `transform.ts` resuelve redimensionar (la esquina opuesta queda fija
+aunque esté girado), girar, extremos de línea y lazo; `shapes.ts` los trazados SVG. Mientras
+se arrastra, el cambio vive en un borrador y se confirma al soltar: **cada gesto es un solo
+paso de deshacer**. El texto de los objetos se añade a `notes.content_text`
+(`objectsSearchText`), así la búsqueda los encuentra.
+
+**Conversión a forma (`lib/ink/recognize.ts`).** Con el lápiz quieto 500 ms al terminar, se
+ofrece la forma limpia más cercana (línea, rectángulo —también inclinado—, elipse,
+triángulo). Heurística determinista: desviación respecto a la cuerda, figura cerrada,
+esquinas tras Ramer–Douglas–Peucker y radio normalizado.
+
+**Funciones y = f(x) (`lib/math/expression.ts`).** Analizador propio: convierte el texto en un
+árbol de cierres que solo hacen aritmética y llaman a una lista fija de funciones de `Math`.
+**Nunca usar `eval` ni `new Function`.** Admite multiplicación implícita (2x), `|x|`, ², ³,
+coma decimal y `sen`/`raiz`. `sampleFunction` corta la curva en asíntotas y fuera del dominio.
 
 ---
 
@@ -349,20 +479,74 @@ así el código no depende de un detalle del esquema y RLS sigue siendo quien ve
 | color | text | default `#67b31f`; CHECK hex `^#[0-9a-fA-F]{6}$` · *migración 002* |
 | created_at | timestamptz | |
 
-**`folders`** — carpetas de notas.
-| id uuid PK · user_id uuid FK · name text · color text (nullable) · created_at timestamptz |
+**`folders`** — **OBSOLETA desde la migración 011.** Cada carpeta se convirtió en un cuaderno
+(`notebooks.legacy_folder_id` guarda el origen). La tabla y `notes.folder_id` se conservan a
+propósito hasta confirmar que el traspaso funcionó; se eliminarán en una migración posterior.
+El código ya no las usa, salvo `FolderModel` y `/api/folders`, marcados obsoletos.
 
-**`notes`**
+**`notebooks`** — cuadernos · *migración 011*
 | Columna | Tipo | Notas |
 |---------|------|-------|
-| id | uuid (PK) | |
+| id · user_id | uuid | `user_id` con `DEFAULT auth.uid()` |
+| name | text | CHECK 1–60 caracteres |
+| color | text | default `#67b31f`, CHECK hex |
+| default_paper | enum `paper_type` | `blank` · `ruled` · `grid` · `dotted`, default `ruled` |
+| position | integer | orden manual, ≥ 0 |
+| is_default | boolean | «Notas rápidas»; índice único parcial: uno por usuario |
+| legacy_folder_id | uuid (FK→folders, UNIQUE) | carpeta de origen; evita duplicar al reejecutar |
+| created_at / updated_at | timestamptz | `updated_at` vía trigger |
+
+**`notebook_sections`** — secciones · *migración 011*: `id`, `notebook_id` (FK, CASCADE),
+`user_id`, `name` (1–60), `color` (hex), `position`, `created_at`. RLS comprueba además que el
+cuaderno padre sea del usuario.
+
+**`notes`** — cada fila es una **página**.
+| Columna | Tipo | Notas |
+|---------|------|-------|
+| id | uuid (PK) | `/notes/[noteId]` sigue siendo el enlace de la página |
 | user_id | uuid (FK) | |
-| folder_id | uuid (FK→folders, ON DELETE SET NULL) | null = sin carpeta ("Inbox") |
+| section_id | uuid (FK→notebook_sections, CASCADE) | **NOT NULL** · *migración 011*. Un trigger `BEFORE INSERT` asigna la sección por defecto si llega vacía (lo necesita la nota de bienvenida de la 008) |
+| paper_type | enum `paper_type` | default `ruled` · *011* |
+| paper_spacing | smallint | separación de renglones en px lógicos, CHECK 16–64, default 32 · *011* |
+| position | integer | orden dentro de la sección · *011* |
+| folder_id | uuid | **obsoleta** (ver `folders`) |
 | title | text | default 'Sin título' |
 | content | jsonb | documento Tiptap |
-| content_text | text | versión plana para búsqueda full-text |
+| content_text | text | texto plano para la búsqueda: el del editor **más** el de formas y gráficas |
 | tags | text[] | |
 | created_at / updated_at | timestamptz | `updated_at` vía trigger |
+
+**`note_canvas`** — tinta y objetos de una página · *migración 011*
+| Columna | Tipo | Notas |
+|---------|------|-------|
+| note_id | uuid (PK, FK→notes, CASCADE) | una fila por página, creada al primer trazo |
+| user_id | uuid | |
+| strokes | jsonb | array de `InkStroke`, CHECK `jsonb_typeof = 'array'` |
+| objects | jsonb | array de `CanvasObject` (formas, gráficas, planos), ídem |
+| page_height | integer | alto lógico, CHECK 400–100000 |
+| version | integer | sube en cada guardado; control de escrituras concurrentes (§5.8) |
+| updated_at | timestamptz | vía trigger |
+
+**`habits`** — *migración 010*
+| Columna | Tipo | Notas |
+|---------|------|-------|
+| id · user_id | uuid | |
+| name | text | recortado, CHECK 1–80 |
+| color | text | default `#67b31f`, CHECK hex |
+| icon | text | nombre de icono de lucide, opcional |
+| kind | enum `habit_kind` | `boolean` (sí/no) · `quantity` (meta numérica) |
+| target_value | numeric | CHECK cruzado: `> 0` si `quantity`, `null` si `boolean` |
+| unit | text | opcional, ≤ 20 («vasos», «min») |
+| schedule_days | smallint[] | 0 = domingo … 6 = sábado, no vacío, default los 7 |
+| start_date | date | default la fecha de hoy en Bogotá |
+| archived_at | timestamptz | `null` = activo; archivar conserva el historial |
+| position | integer | orden manual |
+| created_at | timestamptz | |
+
+**`habit_logs`** — *migración 010*: `id`, `habit_id` (FK, CASCADE), `user_id`, `log_date`
+(**`date`**, día de calendario local, nunca `timestamptz`), `value` (numeric ≥ 0; 1 o 0 en
+los sí/no), `created_at`, `updated_at`. `UNIQUE (habit_id, log_date)` permite el `upsert`
+idempotente. RLS comprueba que el hábito sea del usuario.
 
 Índice full-text español: `notes_search_idx` GIN sobre `to_tsvector('spanish', title || ' ' || content_text)`.
 Bucket de Storage **`notes-images`** (público) para imágenes de notas, con políticas de
@@ -448,9 +632,10 @@ de 10 del temporizador.
 - **Guard efectivo:** el Server Component `app/(app)/layout.tsx` obtiene el usuario con
   `supabase.auth.getUser()` y hace `redirect('/login')` si no hay sesión. Todas las páginas
   bajo `(app)` quedan protegidas por este layout.
-- **`lib/supabase/middleware.ts`** (`updateSession`) refresca la sesión y redirige entre rutas
-  públicas/protegidas (`/dashboard`, `/notes`, `/tasks`, `/timer`); disponible para conectarse
-  en un `middleware.ts` raíz si se desea centralizar el guard en el edge.
+- **`proxy.ts` + `lib/supabase/middleware.ts`** (`updateSession`) refrescan la sesión y
+  redirigen en las rutas protegidas: `/dashboard`, `/desarrollo-personal`, `/notes`, `/tasks`,
+  `/timer`, `/agenda`, `/categories`, `/profile`. Una ruta protegida nueva va en **los dos**
+  sitios: el `matcher` de `proxy.ts` e `isProtectedRoute`.
 - **Clientes Supabase:** usar `lib/supabase/server.ts` en Server Components / route handlers y
   `lib/supabase/client.ts` en Client Components.
 
@@ -458,15 +643,37 @@ de 10 del temporizador.
 
 ## 8. Módulos funcionales
 
-### 8.1 Notas (`/notes`)
-- Sidebar de carpetas con contador de notas; búsqueda global (full-text español sobre
-  `title` + `content_text`) y filtro por tags.
-- Editor Tiptap (`components/notes/NoteEditor.tsx`) con StarterKit, Heading (h1–h3),
-  CodeBlockLowlight, Image (subida a Storage `notes-images`), Link, TaskList/TaskItem,
-  Placeholder.
-- Título editable, selector de carpeta, input de tags. Autoguardado con debounce
-  (actualiza `updated_at` y `content_text`) e indicador Guardado/Guardando.
-- Eliminar con confirmación.
+### 8.1 Notas (`/notes`) — cuadernos, secciones y páginas
+- **`/notes`**: cuadrícula de cuadernos dibujados con `SpiralNotebookIcon` (tapa del color del
+  cuaderno y argollas), con número de secciones y páginas y última edición. Crear,
+  renombrar, recolorear (12 colores + hexadecimal) y eliminar (con `useConfirm`, indicando
+  cuántas secciones y páginas se borran). La búsqueda y el filtro por etiquetas recorren todos
+  los cuadernos y muestran a qué cuaderno y sección pertenece cada resultado. Un usuario sin
+  cuadernos recibe «Notas rápidas › General» (`NotebookModel.ensureDefaultNotebook`).
+- **`/notes/cuaderno/[notebookId]`**: pestañas de secciones con su color (reordenables con
+  `@dnd-kit`), lista de páginas de la sección activa y «Nueva página» con selector de papel
+  (vista previa) que preselecciona el papel por defecto del cuaderno.
+- **`/notes/[noteId]`**: migas de pan «Cuaderno › Sección › Página», panel lateral plegable
+  con las páginas de la sección, «Mover a…», etiquetas, título y la página (§5.8). Cinta con
+  pestañas:
+  - **Inicio**: deshacer/rehacer; tipo de letra (Roboto, Arial, Georgia, Times New Roman,
+    Verdana, Courier New, Caveat); tamaño 8–72 pt con A+/A−; negrita, cursiva, subrayado,
+    tachado, subíndice, superíndice; color de texto y de resaltado; borrar formato; H1–H3;
+    listas con viñetas, numeradas y de verificación; sangría; alineación; interlineado; cita,
+    código y enlace.
+  - **Dibujar**: bolígrafo, lápiz de grafito, pluma caligráfica, marcador y resaltador;
+    borrador por trazo y por área; lazo (tinta y objetos); grosor 0,5–24 px; 16 colores,
+    personalizado y recientes; opacidad; 4 lápices favoritos; regla; ajustes del lápiz.
+  - **Insertar**: formas (línea, flecha, rectángulo, rectángulo redondeado, elipse,
+    triángulo, rombo, estrella, llamada), gráfica de datos (barras, líneas, circular; hasta
+    12 filas y 3 series), plano cartesiano y función y = f(x) (hasta 4); tabla, imagen
+    (Storage `notes-images`), enlace, línea horizontal, cita y código.
+  - Contextuales: **Tabla** (con el cursor en una tabla) y **Forma / Gráfica / Plano** (con un
+    objeto seleccionado: estilo, texto, girar, orden, duplicar, eliminar, editar datos).
+  - La cinta se fija arriba o abajo; en pantallas táctiles los botones miden 44 × 44 px.
+- Menú de papel: tipo, separación, color del papel (blanco, crema, gris oscuro) y margen rojo.
+- Autoguardado del texto (1 s) y de la tinta (1,5 s) con un indicador común Guardado /
+  Guardando / Sin guardar. Eliminar página con confirmación.
 
 ### 8.2 Tareas (`/tasks`)
 - Kanban de 4 cuadrantes (matriz de Eisenhower) con `@dnd-kit`. Acentos de color por cuadrante
@@ -529,10 +736,33 @@ de 10 del temporizador.
   mutaciones vía `actions.ts` (Server Actions) y/o API REST.
 
 ### 8.5 Dashboard (`/dashboard`)
-- Vista de resumen general (punto de aterrizaje tras el login).
+- Vista de resumen general (punto de aterrizaje tras el login): metas, racha, lo que vence
+  hoy, última página editada (`/notes/[id]`).
+- **Reloj de Colombia** (`ColombiaClock`, `lib/clock.ts`): `HH:MM:SS` en `America/Bogota` sea
+  cual sea la zona del dispositivo. No confía en el reloj del dispositivo: pide la hora a
+  `/api/time` (`no-store`), corrige la mitad del tiempo de ida y vuelta y aplica ese desfase
+  a cada tic; resincroniza cada 10 min y al volver a la pestaña. El tic se alinea al cambio de
+  segundo. `useSyncExternalStore` con snapshot de servidor `null` (sin desajuste de
+  hidratación) y componente aislado para que el segundero no rerenderice el dashboard.
 
 ### 8.6 Perfil (`/profile`)
 - Datos del usuario (`ProfileClient`).
+
+### 8.7 Desarrollo personal (`/desarrollo-personal`)
+- Tracker de hábitos `boolean` (sí/no) o `quantity` (meta numérica con unidad), con días
+  programados (L M M J V S D) y fecha de inicio. Enlace en la Navbar antes de «Notas»
+  (icono `Sprout`), en la paleta de comandos y como acceso directo del manifest.
+- **Tarjetas** «Hoy», «Esta semana», «Este mes», «Este año» con comparación frente al periodo
+  anterior.
+- **Cuadrícula mensual**: filas = hábitos (con racha actual), columnas = días; los días
+  anteriores al inicio están bloqueados y no se navega antes del primer `start_date`. Clic en
+  un sí/no alterna; en un cuantitativo abre −/+ y campo numérico, y la celda se rellena en
+  proporción. Cada celda es un `button` con `aria-label` completo y `aria-pressed` en los
+  sí/no; navegación con flechas. Columna de % mensual y fila de % diario.
+- **Gráfica** (barras del % diario + línea de promedio semanal; Semana / Mes / Año) y **mapa
+  de calor** anual, con la lógica visual de `StudyHeatmap`.
+- Gestión: crear, editar, archivar, restaurar, eliminar (`useConfirm`) y reordenar
+  arrastrando.
 
 ---
 
@@ -541,7 +771,32 @@ de 10 del temporizador.
 - `app/manifest.ts` (Web App Manifest), iconos generados (`app/icon.tsx`, `app/apple-icon.tsx`,
   `app/icons/icon-192`, `app/icons/icon-512`).
 - `components/shared/ServiceWorkerRegistrar.tsx` registra el service worker (montado en el
-  layout raíz). La app es instalable.
+  layout raíz). La app es instalable. Accesos directos del manifest: sesión de estudio,
+  agenda, notas y desarrollo personal.
+- **Sin conexión:** `public/sw.js` (caché `studyhub-v4`; subir la versión cada vez que cambie
+  `offline.html`) sirve `public/offline.html`, que lista la copia que `lib/offline.ts` guarda
+  al abrir `/notes`: hasta 50 páginas recientes, **solo su texto** (8000 caracteres). El HTML
+  de las rutas autenticadas no se cachea a propósito.
+
+---
+
+## 9.1 Limitaciones conocidas
+
+- **Sin conexión solo hay texto.** La copia local guarda el texto de las páginas (incluido el
+  de formas y gráficas, que va en `content_text`), no la tinta, ni los objetos, ni el formato.
+  No hay escritura sin conexión.
+- **Reconocimiento de escritura a mano** (convertir tinta en texto): fuera del alcance. La
+  tinta no se busca; el texto de formas y gráficas sí.
+- **Colaboración en tiempo real** sobre una misma página: fuera del alcance. Dos pestañas a la
+  vez se combinan por id al guardar (§5.8), pero no se ven en directo.
+- **Exportar cuadernos a PDF**: mejora futura.
+- **Tablas `folders` y columna `notes.folder_id`**: obsoletas, pendientes de una migración
+  que las elimine cuando se confirme el traspaso a cuadernos.
+- **Fuentes del sistema** (Arial, Georgia, Times New Roman, Verdana, Courier New) dependen
+  del dispositivo: en Android caen en su familia genérica. Roboto y Caveat se sirven siempre.
+- **Interlineado de letras grandes** usa `round()` de CSS para ocupar renglones enteros; en
+  navegadores sin `round()` (anteriores a 2024) cae a `line-height: normal`.
+- **Página por encima de 2 MB** de tinta: funciona, pero se sugiere dividirla.
 
 ---
 
@@ -560,6 +815,12 @@ de 10 del temporizador.
 - **Optimistic updates** en interacciones críticas (drag & drop, toggle de completado).
 - **Métricas de estudio solo desde `lib/stats.ts`** (§5.6): sobre `actual_duration_seconds` y
   agrupando días con `localDayKey()`. Toda métrica nueva va acompañada de su test.
+- **Métricas de hábitos solo desde `lib/habits.ts`** (§5.7), y la lógica pura de tinta,
+  objetos, formato y expresiones en `lib/ink/`, `lib/canvas/`, `lib/editor/` y `lib/math/`,
+  con sus tests. Los componentes solo la consumen.
+- **Nunca `eval` ni `new Function`** para evaluar entrada del usuario (§5.8).
+- Botones táctiles de al menos **44 × 44 px** (`pointer-coarse:` en Tailwind) en las pantallas
+  que se usan con lápiz o dedo.
 - **RLS activado** en todas las tablas; nunca confiar solo en el filtrado de la aplicación.
 - **Sin secretos en el código**: todo por variables de entorno.
 - UI theme-aware: usar variables CSS de superficie para que el modo oscuro funcione sin
@@ -587,8 +848,20 @@ SUPABASE_SERVICE_ROLE_KEY=your-service-role-key-here   # solo scripts admin, nun
   agregar el tipo en `lib/types.ts`, crear su `XModel` en `lib/models/` (extendiendo
   `BaseModel`) y exportarlo en `index.ts`, y exponer `app/api/<recurso>/route.ts` (+ `[id]`).
 - **Nueva pantalla:** página en `app/(app)/<ruta>/page.tsx` (Server Component para el fetch
-  inicial) + componente `*Client.tsx` para interactividad; enlazar en `Navbar` y en el guard de
-  `lib/supabase/middleware.ts` si debe protegerse por edge.
+  inicial) + componente `*Client.tsx` para interactividad; enlazar en `Navbar`, en
+  `CommandPalette` y, si procede, en los accesos directos de `app/manifest.ts`; protegerla en
+  el `matcher` de `proxy.ts` y en `isProtectedRoute` de `lib/supabase/middleware.ts`.
+- **Fechas:** días con `localDayKey()`, nunca `toISOString().slice(0, 10)`; fechas de
+  calendario como `date`, no `timestamptz`.
+- **Tiptap:** comprobar contra `node_modules` qué trae ya `StarterKit` antes de registrar una
+  extensión (en la 3 incluye Link y Underline). Toda extensión nueva va en
+  `components/notes/editor/extensions.ts`.
+- **Objeto nuevo en las páginas:** añadir su variante a `CanvasObject` (`lib/types.ts`), su
+  validación en `normalizeObject` y su texto en `objectsSearchText` (`lib/canvas/objects.ts`),
+  su vista en `ObjectView.tsx` y, si se edita, su pestaña en `ObjectToolbar.tsx`. No hace falta
+  migración: `note_canvas.objects` es jsonb.
+- **Texto de la interfaz:** español con tildes (también en mayúsculas), ¿ ¡, mayúscula solo al
+  inicio («Nuevo cuaderno»). El carácter real en el código, nunca entidades HTML.
 - **Estilos:** añadir tokens en `@theme` / `:root` / `html[data-theme="dark"]` de `globals.css`;
   reutilizar variables existentes.
 - **Operación SOAP nueva:** actualizar `public/studyhub.wsdl` y `StudyHubSoapService.ts`.

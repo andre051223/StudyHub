@@ -1,32 +1,15 @@
 'use client';
 
-import { useState, useCallback, useRef, useEffect, useSyncExternalStore } from 'react';
+import { useState, useCallback, useRef, useEffect, useMemo, useSyncExternalStore } from 'react';
 import NextLink from 'next/link';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
-import { useEditor, EditorContent } from '@tiptap/react';
-import StarterKit from '@tiptap/starter-kit';
-import Heading from '@tiptap/extension-heading';
-import Image from '@tiptap/extension-image';
-import Link from '@tiptap/extension-link';
-import TaskList from '@tiptap/extension-task-list';
-import TaskItem from '@tiptap/extension-task-item';
-import Placeholder from '@tiptap/extension-placeholder';
-import CodeBlockLowlight from '@tiptap/extension-code-block-lowlight';
-import { common, createLowlight } from 'lowlight';
+import { useEditor, useEditorState, EditorContent } from '@tiptap/react';
 import {
   ArrowLeft,
-  Bold,
-  Italic,
-  List,
-  ListOrdered,
-  ListChecks,
-  Code2,
-  Quote,
-  Image as ImageIcon,
-  Heading1,
-  Heading2,
-  Heading3,
+  Home,
+  PlusSquare,
+  Table as TableIcon,
   Trash2,
   Tag,
   X,
@@ -45,6 +28,12 @@ import { LocalTimestamp } from '@/components/shared/LocalTimestamp';
 import { createPage } from './createPage';
 import type { NoteCanvas } from '@/lib/types';
 import type { SaveStatus } from './canvas/useCanvasPersistence';
+import type { RibbonTextTab } from './canvas/InkWorkspace';
+import { buildEditorExtensions } from './editor/extensions';
+import { objectsSearchText } from '@/lib/canvas/objects';
+import { normalizeObjects } from '@/lib/ink/serialize';
+import { HomeToolbar } from './editor/HomeToolbar';
+import { InsertToolbar, TableToolbar } from './editor/InsertToolbar';
 
 /**
  * La tinta (canvas, Pointer Events, localStorage) solo existe en el
@@ -54,8 +43,6 @@ const InkWorkspace = dynamic(() => import('./canvas/InkWorkspace'), {
   ssr: false,
   loading: () => <div className="flex-1 bg-[var(--color-bg)]" aria-busy />,
 });
-
-const lowlight = createLowlight(common);
 
 export interface SiblingPage {
   id: string;
@@ -135,28 +122,23 @@ export function NoteEditor({ note, notebook, section, siblings, moveTargets, use
   const saveTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
   const sectionHref = `/notes/cuaderno/${notebook.id}?seccion=${section.id}`;
 
+  const extensions = useMemo(() => buildEditorExtensions(), []);
   const editor = useEditor({
     // Next.js renderiza este componente también en el servidor, donde no hay
     // DOM: el editor se crea tras montar, sin desajuste de hidratación. Sin
     // indicarlo, Tiptap 3 lanza un error en desarrollo (en producción solo
     // devolvía null). Mientras tanto `editor` es null y se pinta el hueco.
     immediatelyRender: false,
-    extensions: [
-      StarterKit.configure({ codeBlock: false }),
-      Heading.configure({ levels: [1, 2, 3] }),
-      CodeBlockLowlight.configure({ lowlight }),
-      Image.configure({ inline: false, allowBase64: true }),
-      Link.configure({ openOnClick: false }),
-      TaskList,
-      TaskItem.configure({ nested: true }),
-      Placeholder.configure({ placeholder: 'Empieza a escribir tus apuntes...' }),
-    ],
+    extensions,
     content: Object.keys(note.content ?? {}).length > 0 ? note.content : undefined,
     onUpdate: () => {
       setSaveStatus('unsaved');
       scheduleAutosave();
     },
   });
+
+  // La pestaña contextual «Tabla» aparece con el cursor dentro de una tabla.
+  const inTable = useEditorState({ editor, selector: ({ editor: e }) => e?.isActive('table') ?? false }) ?? false;
 
   // El autoguardado se dispara desde un setTimeout, así que lee los campos a
   // través de un ref en vez de capturarlos en un closure. Antes
@@ -165,6 +147,15 @@ export function NoteEditor({ note, notebook, section, siblings, moveTargets, use
   // los tags iniciales. El contenido se guardaba bien (`editor` es estable),
   // pero al cambiar el título el guardado automático lo revertía al valor
   // original un segundo después.
+  // Texto de los objetos de la página (formas, gráficas). Arranca con el de lo
+  // guardado, así abrir la página no provoca un guardado de más.
+  const objectsTextRef = useRef<string>(objectsSearchText(normalizeObjects(initialCanvas?.objects)));
+  const handleObjectsText = useCallback((text: string) => {
+    if (text === objectsTextRef.current) return;
+    objectsTextRef.current = text;
+    setSaveStatus('unsaved');
+  }, []);
+
   const fieldsRef = useRef({ title, tags });
   useEffect(() => {
     fieldsRef.current = { title, tags };
@@ -182,7 +173,9 @@ export function NoteEditor({ note, notebook, section, siblings, moveTargets, use
     if (!currentEditor) return;
     setSaveStatus('saving');
     const content = currentEditor.getJSON();
-    const content_text = currentEditor.getText();
+    // El texto de formas y gráficas se añade para que la búsqueda los encuentre.
+    const objectsText = objectsTextRef.current;
+    const content_text = objectsText ? `${currentEditor.getText()}\n${objectsText}` : currentEditor.getText();
     const { title: t, tags: g } = fieldsRef.current;
 
     const { error } = await supabase
@@ -353,47 +346,20 @@ export function NoteEditor({ note, notebook, section, siblings, moveTargets, use
         ? 'unsaved'
         : 'saved';
 
-  // Pestaña «Inicio» de la cinta: formato de texto (se amplía en la Fase 5).
-  const textToolbar = (
-    <div className="flex items-center gap-0.5 flex-wrap">
-        {[
-          { icon: Bold, action: () => editor.chain().focus().toggleBold().run(), active: editor.isActive('bold'), label: 'Negrita' },
-          { icon: Italic, action: () => editor.chain().focus().toggleItalic().run(), active: editor.isActive('italic'), label: 'Cursiva' },
-          null,
-          { icon: Heading1, action: () => editor.chain().focus().toggleHeading({ level: 1 }).run(), active: editor.isActive('heading', { level: 1 }), label: 'H1' },
-          { icon: Heading2, action: () => editor.chain().focus().toggleHeading({ level: 2 }).run(), active: editor.isActive('heading', { level: 2 }), label: 'H2' },
-          { icon: Heading3, action: () => editor.chain().focus().toggleHeading({ level: 3 }).run(), active: editor.isActive('heading', { level: 3 }), label: 'H3' },
-          null,
-          { icon: List, action: () => editor.chain().focus().toggleBulletList().run(), active: editor.isActive('bulletList'), label: 'Lista' },
-          { icon: ListOrdered, action: () => editor.chain().focus().toggleOrderedList().run(), active: editor.isActive('orderedList'), label: 'Lista ordenada' },
-          { icon: ListChecks, action: () => editor.chain().focus().toggleTaskList().run(), active: editor.isActive('taskList'), label: 'Lista de tareas' },
-          null,
-          { icon: Code2, action: () => editor.chain().focus().toggleCodeBlock().run(), active: editor.isActive('codeBlock'), label: 'Código' },
-          { icon: Quote, action: () => editor.chain().focus().toggleBlockquote().run(), active: editor.isActive('blockquote'), label: 'Cita' },
-          null,
-          { icon: ImageIcon, action: handleImageInsert, active: false, label: 'Imagen' },
-        ].map((item, i) => {
-          if (item === null) {
-            return <div key={i} className="w-px h-5 bg-[var(--color-gray-border)] mx-1" />;
-          }
-          const { icon: Icon, action, active, label } = item;
-          return (
-            <button
-              key={label}
-              onClick={action}
-              aria-label={label}
-              className={`p-2 pointer-coarse:p-3 rounded-lg transition-colors ${
-                active
-                  ? 'bg-[var(--color-primary)] text-white'
-                  : 'text-[var(--color-text-soft)] hover:bg-[var(--color-gray-light)]'
-              }`}
-            >
-              <Icon size={15} />
-            </button>
-          );
-        })}
-    </div>
-  );
+  // Cinta al estilo de OneNote: «Inicio» (formato), «Dibujar» (la añade
+  // InkWorkspace), «Insertar» y, con el cursor en una tabla, «Tabla».
+  const textTabs: RibbonTextTab[] = [
+    { id: 'home', label: 'Inicio', icon: <Home size={15} />, content: <HomeToolbar editor={editor} /> },
+    {
+      id: 'insert',
+      label: 'Insertar',
+      icon: <PlusSquare size={15} />,
+      content: <InsertToolbar editor={editor} onInsertImage={handleImageInsert} />,
+    },
+    ...(inTable
+      ? [{ id: 'table', label: 'Tabla', icon: <TableIcon size={15} />, content: <TableToolbar editor={editor} />, contextual: true }]
+      : []),
+  ];
 
   return (
     <div className="flex flex-col h-[calc(100vh-68px)] bg-[var(--color-surface)]">
@@ -558,8 +524,9 @@ export function NoteEditor({ note, notebook, section, siblings, moveTargets, use
           initialCanvas={initialCanvas}
           initialPaperType={note.paper_type}
           initialPaperSpacing={note.paper_spacing}
-          textToolbar={textToolbar}
+          textTabs={textTabs}
           onStatusChange={setInkStatus}
+          onObjectsTextChange={handleObjectsText}
           header={
             <input
               type="text"
