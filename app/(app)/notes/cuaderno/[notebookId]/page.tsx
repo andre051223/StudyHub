@@ -27,7 +27,7 @@ export default async function NotebookPage({ params, searchParams }: Props) {
   const { data: pages } = sectionIds.length
     ? await supabase
         .from('notes')
-        .select('id, title, content_text, section_id, position, paper_type, updated_at, created_at')
+        .select('id, title, content_text, section_id, position, paper_type, paper_spacing, updated_at, created_at')
         .eq('user_id', userId)
         .in('section_id', sectionIds)
     : { data: [] };

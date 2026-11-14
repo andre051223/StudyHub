@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
+import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
 import {
   DndContext,
@@ -48,11 +49,17 @@ import { NotebookFormModal } from './NotebookFormModal';
 import { SectionFormModal } from './SectionFormModal';
 import { PaperPickerModal } from './PaperPickerModal';
 import { createPage } from './createPage';
-import { PAPER_LABELS, paperBackground } from './paper';
+import { PAPER_LABELS } from './paper';
+
+/** Canvas y devicePixelRatio: solo en el navegador. */
+const PagePreview = dynamic(() => import('./canvas/PagePreview'), {
+  ssr: false,
+  loading: () => <div className="flex-1 bg-white" aria-busy />,
+});
 
 export type NotebookPage = Pick<
   Note,
-  'id' | 'title' | 'content_text' | 'section_id' | 'position' | 'paper_type' | 'updated_at' | 'created_at'
+  'id' | 'title' | 'content_text' | 'section_id' | 'position' | 'paper_type' | 'paper_spacing' | 'updated_at' | 'created_at'
 >;
 
 interface Props {
@@ -369,13 +376,13 @@ export function NotebookClient({ notebook: initialNotebook, initialSections, ini
                 Abrir página
               </Link>
             </div>
-            <div className="flex-1 p-6 text-sm text-[#1a1a1a] whitespace-pre-line leading-8" style={paperBackground(selectedPage.paper_type, 32)}>
-              {selectedPage.content_text ? (
-                selectedPage.content_text.slice(0, 1500)
-              ) : (
-                <span className="text-[#6c757d]">Página vacía.</span>
-              )}
-            </div>
+            {/* Texto, tinta y formas a escala: la tinta se pide aparte. */}
+            <PagePreview
+              noteId={selectedPage.id}
+              contentText={selectedPage.content_text}
+              paperType={selectedPage.paper_type}
+              paperSpacing={selectedPage.paper_spacing ?? 32}
+            />
           </section>
         )}
       </div>
