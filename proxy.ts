@@ -16,7 +16,7 @@ export async function proxy(request: NextRequest) {
 // resuelven el código en el navegador.
 export const config = {
   matcher: [
-    '/dashboard/:path*',
+    '/dashboard/:path*', '/desarrollo-personal/:path*',
     '/notes/:path*',
     '/tasks/:path*',
     '/timer/:path*',

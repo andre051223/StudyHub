@@ -1,3 +1,8 @@
+/**
+ * @deprecated API de carpetas, obsoleta desde la migración 011: las carpetas
+ * se convirtieron en cuadernos (usar /api/notebooks y /api/sections). Se
+ * mantiene hasta eliminar la tabla `folders` en una migración posterior.
+ */
 import { NextRequest } from 'next/server';
 import { FolderModel } from '@/lib/models';
 import { updateFolderSchema, uuid } from '@/lib/api/schemas';

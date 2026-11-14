@@ -8,7 +8,7 @@ import {
   Code2,
   ListChecks,
   Save,
-  FolderOpen,
+  NotebookPen,
   LayoutGrid,
   MousePointer2,
   Filter,
@@ -124,7 +124,7 @@ export default function LandingPage() {
           { icon: Code2, text: 'Bloques de código con resaltado de sintaxis' },
           { icon: ListChecks, text: 'Imágenes y listas de tareas dentro de la nota' },
           { icon: Save, text: 'Autoguardado automático mientras escribes' },
-          { icon: FolderOpen, text: 'Organización por carpetas y etiquetas' },
+          { icon: NotebookPen, text: 'Cuadernos, secciones y escritura con lápiz' },
         ]}
         visual={<NotesMockup />}
       />

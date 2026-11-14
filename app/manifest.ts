@@ -41,6 +41,7 @@ export default function manifest(): MetadataRoute.Manifest {
       { name: 'Iniciar sesión de estudio', url: '/timer' },
       { name: 'Ver la agenda', url: '/agenda' },
       { name: 'Mis notas', url: '/notes' },
+      { name: 'Desarrollo personal', url: '/desarrollo-personal' },
     ],
   };
 }

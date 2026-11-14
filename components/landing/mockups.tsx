@@ -7,7 +7,7 @@ import {
   Image,
   Link2,
   Check,
-  FolderOpen,
+  Notebook,
   GripVertical,
   Pause,
   RotateCcw,
@@ -79,7 +79,7 @@ export function NotesMockup() {
         <div className="h-1.5 rounded-full bg-emerald-400/70 w-1/2" />
       </div>
 
-      {/* Etiquetas y carpeta */}
+      {/* Etiquetas y cuaderno › sección */}
       <div className="flex items-center gap-2 flex-wrap">
         <span className="text-xs px-2 py-0.5 rounded-full bg-blue-50 text-blue-600 dark:bg-blue-500/15 dark:text-blue-400">
           parcial
@@ -88,8 +88,8 @@ export function NotesMockup() {
           derivadas
         </span>
         <span className="inline-flex items-center gap-1 text-xs text-[var(--color-text-soft)] ml-auto">
-          <FolderOpen size={12} />
-          Cálculo II
+          <Notebook size={12} />
+          Cálculo II › Derivadas
         </span>
       </div>
     </div>

@@ -9,6 +9,7 @@ import {
   FileText,
   Loader2,
   Search,
+  Sprout,
   Timer,
 } from 'lucide-react';
 import { searchAction } from '@/app/(app)/actions';
@@ -36,6 +37,7 @@ interface QuickAction {
 }
 
 const QUICK_ACTIONS: QuickAction[] = [
+  { label: 'Ir a Desarrollo personal', href: '/desarrollo-personal', icon: Sprout },
   { label: 'Ir a Notas', href: '/notes', icon: FileText },
   { label: 'Ir a Tareas', href: '/tasks', icon: CheckSquare },
   { label: 'Ir a la Agenda', href: '/agenda', icon: CalendarDays },

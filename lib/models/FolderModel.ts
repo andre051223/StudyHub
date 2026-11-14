@@ -12,6 +12,12 @@ export interface UpdateFolderInput {
   color?: string | null;
 }
 
+/**
+ * @deprecated Las carpetas se convirtieron en cuadernos en la migración 011
+ * (ver NotebookModel). Se conserva solo para la API obsoleta /api/folders,
+ * hasta que una migración posterior elimine la tabla `folders` y la columna
+ * `notes.folder_id`. La interfaz ya no la usa.
+ */
 export class FolderModel extends BaseModel {
   constructor(supabase: SupabaseClient) {
     super(supabase);

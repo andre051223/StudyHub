@@ -27,6 +27,10 @@ export const DEFAULT_POMODORO: PomodoroSettings = {
   cyclesBeforeLongBreak: 4,
 };
 
+/**
+ * @deprecated Las carpetas se convirtieron en cuadernos (migración 011). La
+ * tabla se conserva hasta confirmar el traspaso; usar `Notebook`.
+ */
 export interface Folder {
   id: string;
   user_id: string;
@@ -39,11 +43,19 @@ export interface Folder {
 export interface Note {
   id: string;
   user_id: string;
-  folder_id: string | null;
+  /** Sección a la que pertenece la página (migración 011). */
+  section_id: string;
+  /** @deprecated Columna anterior a los cuadernos; ya no se lee ni se escribe. */
+  folder_id?: string | null;
   title: string;
   content: Record<string, unknown>;
   content_text: string;
   tags: string[];
+  paper_type: PaperType;
+  /** Separación de renglones o cuadros, en px lógicos (16–64). */
+  paper_spacing: number;
+  /** Orden dentro de la sección. */
+  position: number;
   created_at: string;
   updated_at: string;
 }
@@ -169,4 +181,121 @@ export interface TimerState {
   phase: PomodoroPhase;
   /** Pomodoros de foco completados en la tanda actual. */
   cyclesDone: number;
+}
+
+// ─────────────────────────────────────────────────────────────
+// Desarrollo personal (migración 010)
+// ─────────────────────────────────────────────────────────────
+
+/** `boolean` = sí/no; `quantity` = meta numérica (vasos, minutos, páginas…). */
+export type HabitKind = 'boolean' | 'quantity';
+
+export interface Habit {
+  id: string;
+  user_id: string;
+  name: string;
+  color: string;
+  /** Nombre de un icono de lucide (ver components/habits/habitIcons.ts). */
+  icon: string | null;
+  kind: HabitKind;
+  /** Obligatorio y > 0 en `quantity`; null en `boolean` (CHECK de la base). */
+  target_value: number | null;
+  unit: string | null;
+  /** Días programados: 0 = domingo … 6 = sábado, como Date.getDay(). */
+  schedule_days: number[];
+  /** Fecha de calendario local `YYYY-MM-DD`. */
+  start_date: string;
+  /** Null = activo. Archivar conserva el historial. */
+  archived_at: string | null;
+  position: number;
+  created_at: string;
+}
+
+export interface HabitLog {
+  id: string;
+  habit_id: string;
+  user_id: string;
+  /** Día de calendario local `YYYY-MM-DD`, nunca un instante. */
+  log_date: string;
+  /** En hábitos `boolean`: 1 cumplido, 0 no. */
+  value: number;
+  created_at: string;
+  updated_at: string;
+}
+
+// ─────────────────────────────────────────────────────────────
+// Cuadernos (migración 011): Cuaderno → Sección → Página (`Note`)
+// ─────────────────────────────────────────────────────────────
+
+export type PaperType = 'blank' | 'ruled' | 'grid' | 'dotted';
+
+export interface Notebook {
+  id: string;
+  user_id: string;
+  name: string;
+  color: string;
+  default_paper: PaperType;
+  position: number;
+  /** «Notas rápidas»: donde caen las páginas creadas sin sección. */
+  is_default: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface NotebookSection {
+  id: string;
+  notebook_id: string;
+  user_id: string;
+  name: string;
+  color: string;
+  position: number;
+  created_at: string;
+}
+
+/** Cuaderno con sus contadores, para la cuadrícula de /notes. */
+export interface NotebookWithStats extends Notebook {
+  section_count: number;
+  page_count: number;
+  /** Última edición de cualquiera de sus páginas (o del cuaderno). */
+  last_edited_at: string;
+}
+
+/** Herramienta con la que se dibujó un trazo (Fase 4). */
+export type InkTool = 'pen' | 'pencil' | 'calligraphy' | 'marker' | 'highlighter';
+
+/**
+ * Trazo de tinta. `points` va aplanado `[x, y, presión, x, y, presión, …]`
+ * en coordenadas lógicas de la página y redondeado a 1 decimal.
+ */
+export interface InkStroke {
+  id: string;
+  tool: InkTool;
+  color: string;
+  size: number;
+  opacity: number;
+  points: number[];
+}
+
+/** Objeto insertado en la página: forma o gráfica (Fase 6). */
+export interface CanvasObject {
+  id: string;
+  type: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  rotation: number;
+  data: Record<string, unknown>;
+}
+
+/** Tinta y objetos de una página, separados de `notes` (migración 011). */
+export interface NoteCanvas {
+  note_id: string;
+  user_id: string;
+  strokes: InkStroke[];
+  objects: CanvasObject[];
+  page_height: number;
+  /** Sube en cada guardado; detecta escrituras concurrentes entre pestañas. */
+  version: number;
+  updated_at: string;
 }

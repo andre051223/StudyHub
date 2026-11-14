@@ -143,6 +143,78 @@ select option {
   text-decoration: underline;
 }
 
+/* ── Página de cuaderno (components/notes/canvas/NotePage.tsx) ──────────
+   El texto escrito con teclado se alinea con los renglones del papel: cada
+   línea mide exactamente --paper-line (la separación del papel), sin
+   márgenes verticales que la descuadren. Los bloques que necesitan más
+   altura usan múltiplos de esa medida. El color sale del papel (claro u
+   oscuro), no del tema de la app: el papel no cambia con el modo oscuro. */
+.note-page .ProseMirror {
+  min-height: calc(var(--paper-line) * 12);
+  font-size: var(--paper-font);
+  line-height: var(--paper-line);
+  color: var(--paper-text);
+  caret-color: var(--paper-text);
+}
+
+.note-page .ProseMirror :where(p, ul, ol, li, blockquote, h1, h2, h3, img, hr) {
+  margin-top: 0;
+  margin-bottom: 0;
+}
+
+.note-page .ProseMirror :where(ul, ol) {
+  padding-left: 1.5em;
+}
+
+.note-page .ProseMirror ul:not([data-type="taskList"]) {
+  list-style: disc;
+}
+
+.note-page .ProseMirror ol {
+  list-style: decimal;
+}
+
+.note-page .ProseMirror h1 {
+  font-size: 2em;
+  font-weight: 700;
+  line-height: calc(var(--paper-line) * 2);
+}
+
+.note-page .ProseMirror h2 {
+  font-size: 1.5em;
+  font-weight: 700;
+  line-height: calc(var(--paper-line) * 2);
+}
+
+.note-page .ProseMirror h3 {
+  font-size: 1.2em;
+  font-weight: 600;
+  line-height: var(--paper-line);
+}
+
+.note-page .ProseMirror pre {
+  /* Relleno de media línea arriba y abajo: el bloque sigue ocupando un
+     número entero de renglones. */
+  padding: calc(var(--paper-line) / 2) 1rem;
+  line-height: var(--paper-line);
+  font-size: 0.8em;
+}
+
+.note-page .ProseMirror blockquote {
+  color: inherit;
+  opacity: 0.85;
+}
+
+.note-page .ProseMirror ul[data-type="taskList"] li > label {
+  margin-top: 0;
+  line-height: var(--paper-line);
+}
+
+.note-page .ProseMirror p.is-editor-empty:first-child::before {
+  color: currentColor;
+  opacity: 0.4;
+}
+
 /* Scrollbar styling */
 ::-webkit-scrollbar {
   width: 6px;

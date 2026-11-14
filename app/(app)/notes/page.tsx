@@ -1,32 +1,39 @@
 import { createClient, getCurrentUser } from '@/lib/supabase/server';
+import { NotebookModel, withStats } from '@/lib/models';
 import { NotesClient } from '@/components/notes/NotesClient';
 import { OfflineNotesCache } from '@/components/notes/OfflineNotesCache';
 
 export default async function NotesPage() {
   const supabase = await createClient();
   const user = await getCurrentUser();
+  const userId = user!.id;
+  const notebookModel = new NotebookModel(supabase);
 
-  const [{ data: folders }, { data: notes }] = await Promise.all([
+  // Usuario nuevo sin cuadernos: «Notas rápidas › General».
+  await notebookModel.ensureDefaultNotebook(userId);
+
+  const [notebooks, { data: sections }, { data: pages }] = await Promise.all([
+    notebookModel.findAllByUser(userId),
     supabase
-      .from('folders')
-      .select('*, note_count:notes(count)')
-      .eq('user_id', user!.id)
-      .order('name'),
+      .from('notebook_sections')
+      .select('id, notebook_id, name, color')
+      .eq('user_id', userId)
+      .order('position'),
     supabase
       .from('notes')
-      .select('id, title, content_text, tags, folder_id, updated_at, created_at')
-      .eq('user_id', user!.id)
+      .select('id, title, content_text, tags, section_id, updated_at')
+      .eq('user_id', userId)
       .order('updated_at', { ascending: false }),
   ]);
 
   return (
     <>
       {/* Copia local para poder leer los apuntes sin conexión (C10). */}
-      <OfflineNotesCache userId={user!.id} notes={notes ?? []} />
+      <OfflineNotesCache userId={userId} notes={pages ?? []} />
       <NotesClient
-        initialFolders={folders ?? []}
-        initialNotes={notes ?? []}
-        userId={user!.id}
+        initialNotebooks={withStats(notebooks, sections ?? [], pages ?? [])}
+        sections={sections ?? []}
+        pages={pages ?? []}
       />
     </>
   );

@@ -33,6 +33,7 @@ export async function updateSession(request: NextRequest) {
   const isAuthRoute = pathname.startsWith('/login') || pathname.startsWith('/register');
   const isProtectedRoute =
     pathname.startsWith('/dashboard') ||
+    pathname.startsWith('/desarrollo-personal') ||
     pathname.startsWith('/notes') ||
     pathname.startsWith('/tasks') ||
     pathname.startsWith('/timer') ||

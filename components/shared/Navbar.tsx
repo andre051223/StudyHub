@@ -8,6 +8,7 @@ import {
   CheckSquare,
   CalendarDays,
   Timer,
+  Sprout,
   LogOut,
   User,
   Settings,
@@ -20,6 +21,7 @@ import { toast } from 'sonner';
 import { ThemeToggle } from './ThemeToggle';
 
 const NAV_LINKS = [
+  { href: '/desarrollo-personal', label: 'Desarrollo personal', icon: Sprout },
   { href: '/notes', label: 'Notas', icon: BookOpen },
   { href: '/tasks', label: 'Tareas', icon: CheckSquare },
   { href: '/agenda', label: 'Agenda', icon: CalendarDays },
@@ -60,7 +62,7 @@ export function Navbar({ userEmail, userName }: NavbarProps) {
   return (
     <header className="fixed top-0 left-0 right-0 z-40 h-[68px] bg-[var(--color-surface)] border-b border-[var(--color-gray-border)] flex items-center px-6">
       {/* Logo */}
-      <Link href="/dashboard" className="flex items-center gap-2 mr-8 flex-shrink-0">
+      <Link href="/dashboard" className="flex items-center gap-2 mr-4 xl:mr-8 flex-shrink-0">
         <div className="w-8 h-8 rounded-lg bg-[var(--color-primary)] flex items-center justify-center">
           <BookOpen size={16} className="text-white" />
         </div>
@@ -75,14 +77,18 @@ export function Navbar({ userEmail, userName }: NavbarProps) {
             <Link
               key={href}
               href={href}
-              className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
+              // Con cinco secciones los textos no caben entre md y xl: ahí se
+              // muestra solo el icono, y el nombre queda en aria-label y title.
+              aria-label={label}
+              title={label}
+              className={`flex items-center gap-2 px-3 xl:px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
                 active
                   ? 'bg-[#67b31f1a] text-[var(--color-primary)]'
                   : 'text-[var(--color-text-soft)] hover:bg-[var(--color-gray-light)] hover:text-[var(--color-text)]'
               }`}
             >
               <Icon size={16} />
-              {label}
+              <span className="hidden xl:inline">{label}</span>
             </Link>
           );
         })}

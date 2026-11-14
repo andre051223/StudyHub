@@ -7,6 +7,7 @@ import type { Task } from '@/lib/types';
 import { TodayStats } from '@/components/dashboard/TodayStats';
 import { DueToday } from '@/components/dashboard/DueToday';
 import { LocalDate } from '@/components/dashboard/LocalDate';
+import { ColombiaClock } from '@/components/dashboard/ColombiaClock';
 
 /**
  * El dashboard es la primera pantalla tras iniciar sesión y era la más pobre:
@@ -83,9 +84,12 @@ export default async function DashboardPage() {
 
   return (
     <main className="max-w-5xl mx-auto px-4 md:px-6 py-8">
-      <header className="mb-7">
-        <h1 className="heading-page text-[var(--color-text)]">Hola, {firstName}</h1>
-        <LocalDate />
+      <header className="mb-7 flex flex-wrap items-center justify-between gap-4">
+        <div className="min-w-0">
+          <h1 className="heading-page text-[var(--color-text)]">Hola, {firstName}</h1>
+          <LocalDate />
+        </div>
+        <ColombiaClock />
       </header>
 
       <TodayStats

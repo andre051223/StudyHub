@@ -1,6 +1,8 @@
 'use client';
 
-import { useState, useCallback, useRef, useEffect } from 'react';
+import { useState, useCallback, useRef, useEffect, useSyncExternalStore } from 'react';
+import NextLink from 'next/link';
+import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
 import { useEditor, EditorContent } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
@@ -29,31 +31,116 @@ import {
   Tag,
   X,
   Check,
+  ChevronRight,
+  FilePlus,
+  PanelLeft,
+  PanelLeftClose,
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 import { useConfirm } from '@/components/shared/ConfirmProvider';
 import { toast } from 'sonner';
-import type { Note, Folder as FolderType } from '@/lib/types';
+import type { Note, Notebook, NotebookSection } from '@/lib/types';
+import { movePageAction } from '@/app/(app)/notes/actions';
+import { LocalTimestamp } from '@/components/shared/LocalTimestamp';
+import { createPage } from './createPage';
+import type { NoteCanvas } from '@/lib/types';
+import type { SaveStatus } from './canvas/useCanvasPersistence';
+
+/**
+ * La tinta (canvas, Pointer Events, localStorage) solo existe en el
+ * navegador: se carga aparte y sin render de servidor.
+ */
+const InkWorkspace = dynamic(() => import('./canvas/InkWorkspace'), {
+  ssr: false,
+  loading: () => <div className="flex-1 bg-[var(--color-bg)]" aria-busy />,
+});
 
 const lowlight = createLowlight(common);
 
-interface Props {
-  note: Note;
-  folders: Pick<FolderType, 'id' | 'name'>[];
+export interface SiblingPage {
+  id: string;
+  title: string;
+  updated_at: string;
 }
 
-export function NoteEditor({ note, folders }: Props) {
+export interface MoveTarget {
+  id: string;
+  name: string;
+  notebookId: string;
+  notebookName: string;
+}
+
+interface Props {
+  note: Note;
+  notebook: Pick<Notebook, 'id' | 'name' | 'color' | 'default_paper'>;
+  section: Pick<NotebookSection, 'id' | 'name' | 'color'>;
+  /** Páginas de la misma sección, para el panel lateral. */
+  siblings: SiblingPage[];
+  /** Secciones a las que se puede mover la página, con su cuaderno. */
+  moveTargets: MoveTarget[];
+  userId: string;
+  /** Tinta y objetos de la página; null si aún no se ha dibujado nada. */
+  initialCanvas: NoteCanvas | null;
+}
+
+const PANEL_KEY = 'studyhub_notes_panel';
+
+/**
+ * Preferencia del panel lateral (abierto o cerrado), recordada en
+ * localStorage. Va en un almacén externo con useSyncExternalStore: en el
+ * servidor no hay localStorage, así que el snapshot de servidor es «abierto»
+ * y el cliente corrige tras hidratar. localStorage puede fallar (ventana
+ * privada, almacenamiento bloqueado): entonces la preferencia vive en memoria.
+ */
+const panelListeners = new Set<() => void>();
+let panelMemory: boolean | null = null;
+
+function readPanelOpen(): boolean {
+  if (panelMemory !== null) return panelMemory;
+  try {
+    return window.localStorage.getItem(PANEL_KEY) !== 'closed';
+  } catch {
+    return true;
+  }
+}
+
+function writePanelOpen(open: boolean) {
+  panelMemory = open;
+  try {
+    window.localStorage.setItem(PANEL_KEY, open ? 'open' : 'closed');
+  } catch {
+    // Sin almacenamiento local la preferencia solo dura esta visita.
+  }
+  for (const listener of panelListeners) listener();
+}
+
+function subscribePanel(listener: () => void) {
+  panelListeners.add(listener);
+  return () => panelListeners.delete(listener);
+}
+
+export function NoteEditor({ note, notebook, section, siblings, moveTargets, userId, initialCanvas }: Props) {
   const supabase = createClient();
   const router = useRouter();
   const confirm = useConfirm();
   const [title, setTitle] = useState(note.title);
-  const [folderId, setFolderId] = useState<string | null>(note.folder_id);
+  const panelOpen = useSyncExternalStore(subscribePanel, readPanelOpen, () => true);
+  const [mobilePanel, setMobilePanel] = useState(false);
+  const [moving, setMoving] = useState(false);
+  const [creatingPage, setCreatingPage] = useState(false);
   const [tags, setTags] = useState<string[]>(note.tags ?? []);
   const [tagInput, setTagInput] = useState('');
-  const [saveStatus, setSaveStatus] = useState<'saved' | 'saving' | 'unsaved'>('saved');
+  const [saveStatus, setSaveStatus] = useState<SaveStatus>('saved');
+  const [inkStatus, setInkStatus] = useState<SaveStatus>('saved');
   const saveTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const sectionHref = `/notes/cuaderno/${notebook.id}?seccion=${section.id}`;
 
   const editor = useEditor({
+    // Next.js renderiza este componente también en el servidor, donde no hay
+    // DOM: el editor se crea tras montar, sin desajuste de hidratación. Sin
+    // indicarlo, Tiptap 3 lanza un error en desarrollo (en producción solo
+    // devolvía null). Mientras tanto `editor` es null y se pinta el hueco.
+    immediatelyRender: false,
     extensions: [
       StarterKit.configure({ codeBlock: false }),
       Heading.configure({ levels: [1, 2, 3] }),
@@ -78,10 +165,10 @@ export function NoteEditor({ note, folders }: Props) {
   // los tags iniciales. El contenido se guardaba bien (`editor` es estable),
   // pero al cambiar el título el guardado automático lo revertía al valor
   // original un segundo después.
-  const fieldsRef = useRef({ title, folderId, tags });
+  const fieldsRef = useRef({ title, tags });
   useEffect(() => {
-    fieldsRef.current = { title, folderId, tags };
-  }, [title, folderId, tags]);
+    fieldsRef.current = { title, tags };
+  }, [title, tags]);
 
   // `onUpdate` se define en la primera render, cuando useEditor todavía puede
   // devolver null, así que el editor también se lee por ref.
@@ -96,16 +183,16 @@ export function NoteEditor({ note, folders }: Props) {
     setSaveStatus('saving');
     const content = currentEditor.getJSON();
     const content_text = currentEditor.getText();
-    const { title: t, folderId: f, tags: g } = fieldsRef.current;
+    const { title: t, tags: g } = fieldsRef.current;
 
     const { error } = await supabase
       .from('notes')
-      .update({ title: t, content, content_text, folder_id: f, tags: g })
+      .update({ title: t, content, content_text, tags: g })
       .eq('id', note.id);
 
     if (error) {
       setSaveStatus('unsaved');
-      toast.error('No se pudo guardar la nota. Revisa tu conexión.');
+      toast.error('No se pudo guardar la página. Revisa tu conexión.');
       return;
     }
     setSaveStatus('saved');
@@ -116,11 +203,11 @@ export function NoteEditor({ note, folders }: Props) {
     saveTimeout.current = setTimeout(doSave, 1000);
   }, [doSave]);
 
-  // Save on title/folder/tags change
+  // Guardar al cambiar el título o las etiquetas.
   useEffect(() => {
     if (saveStatus === 'saved') return;
     scheduleAutosave();
-  }, [title, folderId, tags, saveStatus, scheduleAutosave]);
+  }, [title, tags, saveStatus, scheduleAutosave]);
 
   // No dejar un guardado pendiente al desmontar (p. ej. al volver a /notes).
   useEffect(() => {
@@ -154,18 +241,48 @@ export function NoteEditor({ note, folders }: Props) {
     // Mismo diálogo que en el resto de la aplicación; antes esta pantalla
     // tenía su propia confirmación en línea de dos pasos.
     const ok = await confirm({
-      title: '¿Eliminar la nota?',
+      title: '¿Eliminar la página?',
       message: `«${title || 'Sin título'}» se eliminará definitivamente.`,
     });
     if (!ok) return;
 
     const { error } = await supabase.from('notes').delete().eq('id', note.id);
     if (error) {
-      toast.error('No se pudo eliminar la nota');
+      toast.error('No se pudo eliminar la página');
       return;
     }
-    toast.success('Nota eliminada');
-    router.push('/notes');
+    toast.success('Página eliminada');
+    router.push(sectionHref);
+  }
+
+  function togglePanel() {
+    writePanelOpen(!panelOpen);
+  }
+
+  async function handleMove(targetId: string) {
+    if (!targetId || targetId === section.id) return;
+    // Lo pendiente se guarda antes de mover, para no perder lo último escrito.
+    if (saveStatus !== 'saved') await doSave();
+    setMoving(true);
+    const result = await movePageAction(note.id, targetId);
+    setMoving(false);
+    if (!result.ok) return void toast.error(result.error);
+    const target = moveTargets.find((t) => t.id === targetId);
+    toast.success(target ? `Página movida a ${target.notebookName} › ${target.name}` : 'Página movida');
+    router.refresh();
+  }
+
+  async function handleNewPage() {
+    setCreatingPage(true);
+    const id = await createPage(supabase, {
+      userId,
+      sectionId: section.id,
+      paper: notebook.default_paper,
+      position: siblings.length,
+    });
+    setCreatingPage(false);
+    if (!id) return void toast.error('No se pudo crear la página');
+    router.push(`/notes/${id}`);
   }
 
   function addTag(tag: string) {
@@ -185,27 +302,179 @@ export function NoteEditor({ note, folders }: Props) {
 
   if (!editor) return null;
 
+  const pagesPanel = (
+    <nav aria-label={`Páginas de ${section.name}`} className="flex flex-col h-full">
+      <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-[var(--color-gray-border)]">
+        <span className="text-eyebrow truncate">{section.name}</span>
+        <button
+          type="button"
+          onClick={handleNewPage}
+          disabled={creatingPage}
+          aria-label="Nueva página en esta sección"
+          title="Nueva página"
+          className="w-8 h-8 rounded-lg flex items-center justify-center text-[var(--color-text-soft)] hover:bg-[var(--color-gray-light)] hover:text-[var(--color-primary)] disabled:opacity-50"
+        >
+          <FilePlus size={15} />
+        </button>
+      </div>
+      <ul className="flex-1 overflow-y-auto py-1">
+        {siblings.map((page) => {
+          const current = page.id === note.id;
+          return (
+            <li key={page.id}>
+              <NextLink
+                href={`/notes/${page.id}`}
+                aria-current={current ? 'page' : undefined}
+                onClick={() => setMobilePanel(false)}
+                className={`block px-4 py-2 border-l-[3px] transition-colors ${
+                  current
+                    ? 'bg-[var(--color-gray-light)] font-medium text-[var(--color-text)]'
+                    : 'border-l-transparent text-[var(--color-text-soft)] hover:bg-[var(--color-gray-light)]'
+                }`}
+                style={current ? { borderLeftColor: section.color } : undefined}
+              >
+                <span className="block truncate text-sm">{(current ? title : page.title) || 'Sin título'}</span>
+                <span className="block text-[11px] text-[var(--color-gray-mid)]">
+                  <LocalTimestamp value={page.updated_at} format="date" />
+                </span>
+              </NextLink>
+            </li>
+          );
+        })}
+      </ul>
+    </nav>
+  );
+
+  // Texto y tinta se guardan por separado; el indicador muestra el peor de los dos.
+  const shownStatus: SaveStatus =
+    saveStatus === 'saving' || inkStatus === 'saving'
+      ? 'saving'
+      : saveStatus === 'unsaved' || inkStatus === 'unsaved'
+        ? 'unsaved'
+        : 'saved';
+
+  // Pestaña «Inicio» de la cinta: formato de texto (se amplía en la Fase 5).
+  const textToolbar = (
+    <div className="flex items-center gap-0.5 flex-wrap">
+        {[
+          { icon: Bold, action: () => editor.chain().focus().toggleBold().run(), active: editor.isActive('bold'), label: 'Negrita' },
+          { icon: Italic, action: () => editor.chain().focus().toggleItalic().run(), active: editor.isActive('italic'), label: 'Cursiva' },
+          null,
+          { icon: Heading1, action: () => editor.chain().focus().toggleHeading({ level: 1 }).run(), active: editor.isActive('heading', { level: 1 }), label: 'H1' },
+          { icon: Heading2, action: () => editor.chain().focus().toggleHeading({ level: 2 }).run(), active: editor.isActive('heading', { level: 2 }), label: 'H2' },
+          { icon: Heading3, action: () => editor.chain().focus().toggleHeading({ level: 3 }).run(), active: editor.isActive('heading', { level: 3 }), label: 'H3' },
+          null,
+          { icon: List, action: () => editor.chain().focus().toggleBulletList().run(), active: editor.isActive('bulletList'), label: 'Lista' },
+          { icon: ListOrdered, action: () => editor.chain().focus().toggleOrderedList().run(), active: editor.isActive('orderedList'), label: 'Lista ordenada' },
+          { icon: ListChecks, action: () => editor.chain().focus().toggleTaskList().run(), active: editor.isActive('taskList'), label: 'Lista de tareas' },
+          null,
+          { icon: Code2, action: () => editor.chain().focus().toggleCodeBlock().run(), active: editor.isActive('codeBlock'), label: 'Código' },
+          { icon: Quote, action: () => editor.chain().focus().toggleBlockquote().run(), active: editor.isActive('blockquote'), label: 'Cita' },
+          null,
+          { icon: ImageIcon, action: handleImageInsert, active: false, label: 'Imagen' },
+        ].map((item, i) => {
+          if (item === null) {
+            return <div key={i} className="w-px h-5 bg-[var(--color-gray-border)] mx-1" />;
+          }
+          const { icon: Icon, action, active, label } = item;
+          return (
+            <button
+              key={label}
+              onClick={action}
+              aria-label={label}
+              className={`p-2 pointer-coarse:p-3 rounded-lg transition-colors ${
+                active
+                  ? 'bg-[var(--color-primary)] text-white'
+                  : 'text-[var(--color-text-soft)] hover:bg-[var(--color-gray-light)]'
+              }`}
+            >
+              <Icon size={15} />
+            </button>
+          );
+        })}
+    </div>
+  );
+
   return (
     <div className="flex flex-col h-[calc(100vh-68px)] bg-[var(--color-surface)]">
       {/* Top bar */}
       <div className="flex items-center gap-3 px-6 py-3 border-b border-[var(--color-gray-border)]">
         <button
-          onClick={() => router.push('/notes')}
+          onClick={() => router.push(sectionHref)}
           className="p-2 rounded-lg hover:bg-[var(--color-gray-light)] text-[var(--color-text-soft)] transition-colors"
-          aria-label="Volver"
+          aria-label={`Volver a ${notebook.name}`}
         >
           <ArrowLeft size={18} />
         </button>
 
-        {/* Folder selector */}
-        <select
-          value={folderId ?? ''}
-          onChange={(e) => { setFolderId(e.target.value || null); setSaveStatus('unsaved'); }}
-          className="text-sm border border-[var(--color-gray-border)] rounded-lg px-3 py-1.5 text-[var(--color-text-soft)] focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)] max-w-40"
+        <button
+          type="button"
+          onClick={() =>
+            window.matchMedia('(min-width: 1024px)').matches ? togglePanel() : setMobilePanel((v) => !v)
+          }
+          aria-label="Mostrar u ocultar las páginas de la sección"
+          title="Páginas de la sección"
+          className="p-2 rounded-lg hover:bg-[var(--color-gray-light)] text-[var(--color-text-soft)] transition-colors"
         >
-          <option value="">Inbox</option>
-          {folders.map((f) => (
-            <option key={f.id} value={f.id}>{f.name}</option>
+          <span className="hidden lg:inline">{panelOpen ? <PanelLeftClose size={18} /> : <PanelLeft size={18} />}</span>
+          <span className="lg:hidden"><PanelLeft size={18} /></span>
+        </button>
+
+        {/* Migas de pan: Cuaderno › Sección › Página */}
+        <nav aria-label="Ruta" className="min-w-0 hidden sm:block">
+          <ol className="flex items-center gap-1 text-sm min-w-0">
+            <li className="flex items-center gap-1.5 min-w-0">
+              <span className="w-2.5 h-2.5 rounded-sm shrink-0" style={{ backgroundColor: notebook.color }} aria-hidden />
+              <NextLink
+                href={`/notes/cuaderno/${notebook.id}`}
+                className="truncate max-w-40 text-[var(--color-text-soft)] hover:text-[var(--color-text)] hover:underline"
+              >
+                {notebook.name}
+              </NextLink>
+            </li>
+            <li aria-hidden>
+              <ChevronRight size={14} className="text-[var(--color-gray-mid)]" />
+            </li>
+            <li className="min-w-0">
+              <NextLink
+                href={sectionHref}
+                className="block truncate max-w-40 text-[var(--color-text-soft)] hover:text-[var(--color-text)] hover:underline"
+              >
+                {section.name}
+              </NextLink>
+            </li>
+            <li aria-hidden>
+              <ChevronRight size={14} className="text-[var(--color-gray-mid)]" />
+            </li>
+            <li className="min-w-0">
+              <span aria-current="page" className="block truncate max-w-48 font-medium text-[var(--color-text)]">
+                {title || 'Sin título'}
+              </span>
+            </li>
+          </ol>
+        </nav>
+
+        <label className="sr-only" htmlFor="move-page">
+          Mover a otra sección
+        </label>
+        <select
+          id="move-page"
+          value=""
+          disabled={moving}
+          onChange={(e) => handleMove(e.target.value)}
+          className="text-sm border border-[var(--color-gray-border)] bg-[var(--color-surface)] rounded-lg px-2 py-1.5 text-[var(--color-text-soft)] focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)] max-w-36"
+        >
+          <option value="">Mover a…</option>
+          {Array.from(new Map(moveTargets.map((t) => [t.notebookId, t.notebookName]))).map(([nbId, nbName]) => (
+            <optgroup key={nbId} label={nbName}>
+              {moveTargets
+                .filter((t) => t.notebookId === nbId && t.id !== section.id)
+                .map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}
+                  </option>
+                ))}
+            </optgroup>
           ))}
         </select>
 
@@ -214,22 +483,22 @@ export function NoteEditor({ note, folders }: Props) {
             pulsar. Un estado en reposo se comunica bajando el tono. */}
         <span
           className={`ml-auto text-xs flex items-center gap-1.5 ${
-            saveStatus === 'unsaved'
+            shownStatus === 'unsaved'
               ? 'text-amber-600 dark:text-amber-400'
               : 'text-[var(--color-gray-mid)]'
           }`}
           role="status"
           aria-live="polite"
         >
-          {saveStatus === 'saved' && <><Check size={12} /> Guardado</>}
-          {saveStatus === 'saving' && 'Guardando...'}
-          {saveStatus === 'unsaved' && 'Sin guardar'}
+          {shownStatus === 'saved' && <><Check size={12} /> Guardado</>}
+          {shownStatus === 'saving' && 'Guardando…'}
+          {shownStatus === 'unsaved' && 'Sin guardar'}
         </span>
 
         <button
           onClick={handleDelete}
           className="p-2 rounded-lg hover:bg-red-50 dark:hover:bg-red-500/15 text-[var(--color-gray-mid)] hover:text-red-500 transition-colors"
-          aria-label="Eliminar nota"
+          aria-label="Eliminar página"
         >
           <Trash2 size={16} />
         </button>
@@ -264,63 +533,47 @@ export function NoteEditor({ note, folders }: Props) {
         />
       </div>
 
-      {/* Toolbar */}
-      <div className="flex items-center gap-0.5 px-4 py-2 border-b border-[var(--color-gray-border)] overflow-x-auto flex-wrap">
-        {[
-          { icon: Bold, action: () => editor.chain().focus().toggleBold().run(), active: editor.isActive('bold'), label: 'Negrita' },
-          { icon: Italic, action: () => editor.chain().focus().toggleItalic().run(), active: editor.isActive('italic'), label: 'Cursiva' },
-          null,
-          { icon: Heading1, action: () => editor.chain().focus().toggleHeading({ level: 1 }).run(), active: editor.isActive('heading', { level: 1 }), label: 'H1' },
-          { icon: Heading2, action: () => editor.chain().focus().toggleHeading({ level: 2 }).run(), active: editor.isActive('heading', { level: 2 }), label: 'H2' },
-          { icon: Heading3, action: () => editor.chain().focus().toggleHeading({ level: 3 }).run(), active: editor.isActive('heading', { level: 3 }), label: 'H3' },
-          null,
-          { icon: List, action: () => editor.chain().focus().toggleBulletList().run(), active: editor.isActive('bulletList'), label: 'Lista' },
-          { icon: ListOrdered, action: () => editor.chain().focus().toggleOrderedList().run(), active: editor.isActive('orderedList'), label: 'Lista ordenada' },
-          { icon: ListChecks, action: () => editor.chain().focus().toggleTaskList().run(), active: editor.isActive('taskList'), label: 'Lista de tareas' },
-          null,
-          { icon: Code2, action: () => editor.chain().focus().toggleCodeBlock().run(), active: editor.isActive('codeBlock'), label: 'Código' },
-          { icon: Quote, action: () => editor.chain().focus().toggleBlockquote().run(), active: editor.isActive('blockquote'), label: 'Cita' },
-          null,
-          { icon: ImageIcon, action: handleImageInsert, active: false, label: 'Imagen' },
-        ].map((item, i) => {
-          if (item === null) {
-            return <div key={i} className="w-px h-5 bg-[var(--color-gray-border)] mx-1" />;
-          }
-          const { icon: Icon, action, active, label } = item;
-          return (
+      <div className="flex-1 flex min-h-0 relative">
+        {panelOpen && (
+          <aside className="hidden lg:block w-60 shrink-0 border-r border-[var(--color-gray-border)] bg-[var(--color-surface)]">
+            {pagesPanel}
+          </aside>
+        )}
+        {mobilePanel && (
+          <>
             <button
-              key={label}
-              onClick={action}
-              aria-label={label}
-              className={`p-2 rounded-lg transition-colors ${
-                active
-                  ? 'bg-[var(--color-primary)] text-white'
-                  : 'text-[var(--color-text-soft)] hover:bg-[var(--color-gray-light)]'
-              }`}
-            >
-              <Icon size={15} />
-            </button>
-          );
-        })}
-      </div>
-
-      {/* Editor */}
-      <div className="flex-1 overflow-y-auto">
-        <div className="max-w-3xl mx-auto px-6 py-6">
-          {/* Title */}
-          <input
-            type="text"
-            value={title}
-            onChange={(e) => { setTitle(e.target.value); setSaveStatus('unsaved'); }}
-            onBlur={() => saveStatus === 'unsaved' && doSave()}
-            placeholder="Título de la nota"
-            className="w-full text-3xl font-bold text-[var(--color-text)] border-none outline-none mb-6 placeholder:text-[var(--color-gray-border)]"
-          />
-          <EditorContent
-            editor={editor}
-            className="prose prose-sm max-w-none text-[var(--color-text)]"
-          />
-        </div>
+              type="button"
+              aria-label="Cerrar el panel de páginas"
+              className="lg:hidden absolute inset-0 z-20 bg-black/30"
+              onClick={() => setMobilePanel(false)}
+            />
+            <aside className="lg:hidden absolute left-0 top-0 bottom-0 z-30 w-72 max-w-[85%] bg-[var(--color-surface)] border-r border-[var(--color-gray-border)] shadow-[var(--shadow-card-hover)]">
+              {pagesPanel}
+            </aside>
+          </>
+        )}
+        <InkWorkspace
+          noteId={note.id}
+          userId={userId}
+          initialCanvas={initialCanvas}
+          initialPaperType={note.paper_type}
+          initialPaperSpacing={note.paper_spacing}
+          textToolbar={textToolbar}
+          onStatusChange={setInkStatus}
+          header={
+            <input
+              type="text"
+              value={title}
+              onChange={(e) => { setTitle(e.target.value); setSaveStatus('unsaved'); }}
+              onBlur={() => saveStatus === 'unsaved' && doSave()}
+              placeholder="Título de la página"
+              aria-label="Título de la página"
+              className="w-full text-3xl font-bold bg-transparent text-[var(--color-text)] border-none outline-none placeholder:text-[var(--color-gray-border)]"
+            />
+          }
+        >
+          <EditorContent editor={editor} />
+        </InkWorkspace>
       </div>
     </div>
   );

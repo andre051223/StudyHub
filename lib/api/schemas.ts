@@ -37,7 +37,10 @@ export const createCategorySchema = z.object({
 export const updateCategorySchema = createCategorySchema.partial();
 
 // ─────────────────────────────────────────────────────────────
-// Carpetas
+// Carpetas (obsoletas)
+//
+// @deprecated Las carpetas se convirtieron en cuadernos en la migración 011.
+// Solo las usa la API obsoleta /api/folders; se eliminarán con la tabla.
 // ─────────────────────────────────────────────────────────────
 export const createFolderSchema = z.object({
   name: z
@@ -51,7 +54,7 @@ export const createFolderSchema = z.object({
 export const updateFolderSchema = createFolderSchema.partial();
 
 // ─────────────────────────────────────────────────────────────
-// Notas
+// Cuadrantes de tareas
 // ─────────────────────────────────────────────────────────────
 export const taskQuadrantSchema = z.enum([
   'urgent_important',
@@ -60,9 +63,70 @@ export const taskQuadrantSchema = z.enum([
   'not_urgent_not_important',
 ]);
 
+// ─────────────────────────────────────────────────────────────
+// Cuadernos y secciones (migración 011)
+// ─────────────────────────────────────────────────────────────
+export const paperTypeSchema = z.enum(['blank', 'ruled', 'grid', 'dotted']);
+
+/** Replica el CHECK notes_paper_spacing_range. */
+export const paperSpacingSchema = z
+  .number()
+  .int()
+  .min(16, 'La separación mínima es de 16.')
+  .max(64, 'La separación máxima es de 64.');
+
+const notebookName = z
+  .string()
+  .trim()
+  .min(1, 'El nombre es obligatorio.')
+  .max(60, 'El nombre no puede superar los 60 caracteres.');
+
+export const createNotebookSchema = z.object({
+  name: notebookName,
+  color: hexColor,
+  default_paper: paperTypeSchema.optional(),
+});
+
+export const updateNotebookSchema = createNotebookSchema
+  .partial()
+  .refine((v) => Object.keys(v).length > 0, 'No hay nada que actualizar.');
+
+export const createSectionSchema = z.object({
+  notebook_id: uuid,
+  name: notebookName,
+  color: hexColor.optional(),
+});
+
+export const updateSectionSchema = z
+  .object({ name: notebookName, color: hexColor })
+  .partial()
+  .refine((v) => Object.keys(v).length > 0, 'No hay nada que actualizar.');
+
+export const reorderNotebooksSchema = z.object({
+  orderedIds: z.array(uuid).min(1, 'No hay cuadernos que reordenar.').max(200),
+});
+
+export const reorderSectionsSchema = z.object({
+  notebook_id: uuid,
+  orderedIds: z.array(uuid).min(1, 'No hay secciones que reordenar.').max(200),
+});
+
+/** Cambio de papel de una página. */
+export const updatePaperSchema = z
+  .object({ paper_type: paperTypeSchema, paper_spacing: paperSpacingSchema })
+  .partial()
+  .refine((v) => Object.keys(v).length > 0, 'No hay nada que actualizar.');
+
+// ─────────────────────────────────────────────────────────────
+// Páginas (notas)
+// ─────────────────────────────────────────────────────────────
 export const createNoteSchema = z.object({
   title: z.string().max(200, 'El título no puede superar los 200 caracteres.').optional(),
-  folder_id: uuid.nullish(),
+  // Sin sección, la base la asigna a «Notas rápidas › General» (trigger de
+  // la migración 011).
+  section_id: uuid.optional(),
+  paper_type: paperTypeSchema.optional(),
+  paper_spacing: paperSpacingSchema.optional(),
   // El documento de Tiptap es un JSON arbitrario; se valida su forma en el
   // editor, no aquí.
   content: z.record(z.string(), z.unknown()).optional(),
@@ -228,6 +292,101 @@ export const updateProfileSchema = z.object({
     .trim()
     .min(2, 'El nombre debe tener al menos 2 caracteres.')
     .max(80, 'El nombre no puede superar los 80 caracteres.'),
+});
+
+// ─────────────────────────────────────────────────────────────
+// Hábitos (migración 010)
+// ─────────────────────────────────────────────────────────────
+
+/** Fecha de calendario `YYYY-MM-DD` que existe de verdad (no 2026-02-30). */
+export const dayKeySchema = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, 'Fecha inválida.')
+  .refine((s) => {
+    const [y, m, d] = s.split('-').map(Number);
+    const date = new Date(y, m - 1, d);
+    return date.getFullYear() === y && date.getMonth() === m - 1 && date.getDate() === d;
+  }, 'Fecha inválida.');
+
+export const habitKindSchema = z.enum(['boolean', 'quantity']);
+
+/** Tope común para metas y valores: atrapa errores de tecleo. */
+const HABIT_MAX_VALUE = 100000;
+
+const habitFields = z.object({
+  name: z
+    .string()
+    .trim()
+    .min(1, 'El nombre del hábito es obligatorio.')
+    .max(80, 'El nombre no puede superar los 80 caracteres.'),
+  color: hexColor,
+  icon: z.string().trim().min(1).max(40).nullish(),
+  kind: habitKindSchema,
+  target_value: z
+    .number('La meta debe ser un número.')
+    .positive('La meta debe ser mayor que 0.')
+    .max(HABIT_MAX_VALUE, 'La meta es demasiado grande.')
+    .nullish(),
+  unit: z.string().trim().max(20, 'La unidad no puede superar los 20 caracteres.').nullish(),
+  schedule_days: z
+    .array(z.number().int().min(0).max(6))
+    .min(1, 'Elige al menos un día.')
+    .max(7)
+    // Sin duplicados y en orden, para que dos hábitos iguales se guarden igual.
+    .transform((days) => [...new Set(days)].sort((a, b) => a - b)),
+  start_date: dayKeySchema,
+});
+
+/**
+ * Regla cruzada que replica el CHECK `habits_target_by_kind`: la meta es
+ * obligatoria en los hábitos cuantitativos y no existe en los de sí/no.
+ */
+function habitKindRule(
+  v: { kind?: 'boolean' | 'quantity'; target_value?: number | null },
+  ctx: z.RefinementCtx
+) {
+  if (v.kind === 'quantity' && (v.target_value === null || v.target_value === undefined)) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['target_value'],
+      message: 'Indica la meta del hábito cuantitativo.',
+    });
+  }
+  if (v.kind === 'boolean' && v.target_value !== null && v.target_value !== undefined) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['target_value'],
+      message: 'Un hábito de sí o no no lleva meta.',
+    });
+  }
+}
+
+export const createHabitSchema = habitFields.superRefine(habitKindRule);
+
+/**
+ * Edición parcial (PATCH). Si cambia el tipo, la regla cruzada se comprueba
+ * con lo que llega; lo que no llega lo protege el CHECK de la base.
+ */
+export const updateHabitSchema = habitFields
+  .partial()
+  .superRefine(habitKindRule)
+  .refine((v) => Object.keys(v).length > 0, 'No hay nada que actualizar.');
+
+export const reorderHabitsSchema = z.object({
+  orderedIds: z
+    .array(uuid)
+    .min(1, 'No hay hábitos que reordenar.')
+    .max(200, 'Demasiados hábitos.'),
+});
+
+/** Marcar un día. Va directo a Supabase con upsert sobre (habit_id, log_date). */
+export const upsertHabitLogSchema = z.object({
+  habit_id: uuid,
+  log_date: dayKeySchema,
+  value: z
+    .number('El valor debe ser un número.')
+    .min(0, 'El valor no puede ser negativo.')
+    .max(HABIT_MAX_VALUE, 'El valor es demasiado grande.'),
 });
 
 // ─────────────────────────────────────────────────────────────
