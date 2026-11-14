@@ -56,6 +56,40 @@ export function shapePath(kind: ShapeKind, w: number, h: number): string {
   }
 }
 
+/**
+ * Contorno de la forma como polígono cerrado dentro de su caja, sin rotar.
+ * Lo usa el borrador para saber si toca la forma: las curvas (elipse,
+ * esquinas redondeadas) se aproximan con segmentos, de sobra para un círculo
+ * de borrador. Las líneas devuelven sus dos extremos (abierto).
+ */
+export function shapeOutline(kind: ShapeKind, w: number, h: number): [number, number][] {
+  switch (kind) {
+    case 'line':
+    case 'arrow':
+      return [[0, h / 2], [w, h / 2]];
+    case 'ellipse': {
+      const pts: [number, number][] = [];
+      for (let i = 0; i < 32; i++) {
+        const a = (i / 32) * Math.PI * 2;
+        pts.push([w / 2 + Math.cos(a) * (w / 2), h / 2 + Math.sin(a) * (h / 2)]);
+      }
+      return pts;
+    }
+    case 'triangle':
+      return [[w / 2, 0], [w, h], [0, h]];
+    case 'diamond':
+      return [[w / 2, 0], [w, h / 2], [w / 2, h], [0, h / 2]];
+    case 'star':
+      return starPoints(w, h);
+    case 'callout': {
+      const b = h * CALLOUT_BODY;
+      return [[0, 0], [w, 0], [w, b], [w * 0.36, b], [w * 0.14, h], [w * 0.22, b], [0, b]];
+    }
+    default:
+      return [[0, 0], [w, 0], [w, h], [0, h]];
+  }
+}
+
 /** Punta de flecha (triángulo relleno) al final de una línea de longitud w. */
 export function arrowHeadPath(w: number, h: number, strokeWidth: number): string {
   const size = Math.max(10, strokeWidth * 4);

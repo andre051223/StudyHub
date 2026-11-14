@@ -38,6 +38,19 @@ export interface InkSettings {
   shapeRecognition: boolean;
   /** Estilo con el que se dibujan las formas nuevas (el último usado). */
   shapeStyle: ShapeStyle;
+  /**
+   * Zoom de la página (escala absoluta, 1 = 100 %). `null` = ajustar al ancho
+   * disponible. Se recuerda por dispositivo: en tablet suele interesar una
+   * hoja más grande que la pantalla y desplazarse.
+   */
+  pageZoom: number | null;
+}
+
+export const MIN_PAGE_ZOOM = 0.3;
+export const MAX_PAGE_ZOOM = 3;
+
+export function clampPageZoom(z: number): number {
+  return Math.round(Math.min(MAX_PAGE_ZOOM, Math.max(MIN_PAGE_ZOOM, z)) * 100) / 100;
 }
 
 export interface ShapeStyle {
@@ -72,6 +85,7 @@ function defaults(): InkSettings {
     ribbonDock: 'top',
     shapeRecognition: true,
     shapeStyle: { stroke: '#1a1a1a', fill: null, strokeWidth: 2, lineStyle: 'solid' },
+    pageZoom: null,
   };
 }
 
@@ -120,6 +134,7 @@ function load(): InkSettings {
       strokeWidth: clampSize(s.shapeStyle?.strokeWidth, base.shapeStyle.strokeWidth),
       lineStyle: LINE_STYLES.includes(s.shapeStyle?.lineStyle as LineStyle) ? (s.shapeStyle!.lineStyle as LineStyle) : 'solid',
     },
+    pageZoom: typeof s.pageZoom === 'number' && Number.isFinite(s.pageZoom) ? clampPageZoom(s.pageZoom) : null,
   };
 }
 

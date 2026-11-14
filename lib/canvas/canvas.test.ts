@@ -14,11 +14,13 @@ import {
   objectsSearchText,
 } from './objects';
 import {
+  eraseObjects,
   lineEndpoints,
   lineFromEndpoints,
   normalizeRotation,
   objectBounds,
   objectCenter,
+  objectHitTest,
   objectInLasso,
   resizeObject,
   rotatePoint,
@@ -290,5 +292,51 @@ describe('reconocimiento de formas', () => {
     expect(recognizeShape(path([[0, 0], [100, 100], [200, 0], [300, 100]]))).toBeNull(); // zigzag abierto
     expect(recognizeShape(path([[0, 0], [5, 5], [10, 0]]))).toBeNull(); // demasiado pequeño
     expect(recognizeShape(flattenTriples([[0, 0, 0.5]]))).toBeNull();
+  });
+});
+
+describe('borrador sobre formas', () => {
+  it('borra un rectángulo al tocar su contorno', () => {
+    const o = rect();
+    expect(objectHitTest(o, 100, 150, 5)).toBe(true);
+    expect(objectHitTest(o, 200, 203, 5)).toBe(true);
+  });
+
+  it('no borra un rectángulo sin relleno al borrar dentro de él', () => {
+    expect(objectHitTest(rect(), 200, 150, 8)).toBe(false);
+  });
+
+  it('borra una forma con relleno al tocar su interior', () => {
+    const o = rect();
+    const filled = { ...o, data: { ...(o.type === 'shape' ? o.data : ({} as never)), fill: '#ff0000' } } as CanvasObject;
+    expect(objectHitTest(filled, 200, 150, 8)).toBe(true);
+  });
+
+  it('tiene en cuenta la rotación', () => {
+    // Rectángulo 200×100 centrado en (200, 150) girado 90°: su lado izquierdo
+    // queda arriba, en y = 50.
+    const o = rect({ rotation: 90 });
+    expect(objectHitTest(o, 200, 50, 4)).toBe(true);
+    expect(objectHitTest(o, 100, 150, 4)).toBe(false);
+  });
+
+  it('borra una línea al tocar el segmento', () => {
+    const line = { ...createShape('line', { x: 0, y: 50, width: 100, height: 0 }), id: 'l' } as CanvasObject;
+    expect(objectHitTest(line, 50, 53, 4)).toBe(true);
+    expect(objectHitTest(line, 50, 80, 4)).toBe(false);
+  });
+
+  it('no borra gráficas ni planos', () => {
+    const chart = createChart({ x: 200, y: 200 });
+    const b = objectBounds(chart);
+    expect(objectHitTest(chart, b.minX, b.minY, 10)).toBe(false);
+  });
+
+  it('eraseObjects devuelve la misma lista si no toca nada', () => {
+    const list = [rect()];
+    const res = eraseObjects(list, 600, 600, 10);
+    expect(res.changed).toBe(false);
+    expect(res.objects).toBe(list);
+    expect(eraseObjects(list, 100, 150, 5)).toEqual({ objects: [], changed: true });
   });
 });

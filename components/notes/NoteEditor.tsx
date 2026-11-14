@@ -18,6 +18,8 @@ import {
   FilePlus,
   PanelLeft,
   PanelLeftClose,
+  Maximize2,
+  Minimize2,
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 import { useConfirm } from '@/components/shared/ConfirmProvider';
@@ -113,6 +115,7 @@ export function NoteEditor({ note, notebook, section, siblings, moveTargets, use
   const [title, setTitle] = useState(note.title);
   const panelOpen = useSyncExternalStore(subscribePanel, readPanelOpen, () => true);
   const [mobilePanel, setMobilePanel] = useState(false);
+  const [focusMode, setFocusMode] = useState(false);
   const [moving, setMoving] = useState(false);
   const [creatingPage, setCreatingPage] = useState(false);
   const [tags, setTags] = useState<string[]>(note.tags ?? []);
@@ -362,9 +365,19 @@ export function NoteEditor({ note, notebook, section, siblings, moveTargets, use
   ];
 
   return (
-    <div className="flex flex-col h-[calc(100vh-68px)] bg-[var(--color-surface)]">
+    <div
+      className={
+        // Modo enfoque: la página tapa la barra de navegación y se ocultan
+        // las etiquetas, para ganar alto en tablet horizontal o con la
+        // pantalla dividida. dvh y no vh: en tablet vh incluye la barra del
+        // navegador y cortaba la parte de abajo.
+        focusMode
+          ? 'fixed inset-0 z-[45] flex flex-col h-dvh bg-[var(--color-surface)]'
+          : 'flex flex-col h-[calc(100dvh-68px)] bg-[var(--color-surface)]'
+      }
+    >
       {/* Top bar */}
-      <div className="flex items-center gap-3 px-6 py-3 border-b border-[var(--color-gray-border)]">
+      <div className={`flex items-center gap-2 sm:gap-3 px-3 sm:px-6 border-b border-[var(--color-gray-border)] ${focusMode ? 'py-1.5' : 'py-3'}`}>
         <button
           onClick={() => router.push(sectionHref)}
           className="p-2 rounded-lg hover:bg-[var(--color-gray-light)] text-[var(--color-text-soft)] transition-colors"
@@ -468,10 +481,21 @@ export function NoteEditor({ note, notebook, section, siblings, moveTargets, use
         >
           <Trash2 size={16} />
         </button>
+
+        <button
+          type="button"
+          onClick={() => setFocusMode((v) => !v)}
+          aria-pressed={focusMode}
+          aria-label={focusMode ? 'Salir del modo enfoque' : 'Ampliar el área de trabajo'}
+          title={focusMode ? 'Salir del modo enfoque' : 'Ampliar el área de trabajo'}
+          className="p-2 rounded-lg hover:bg-[var(--color-gray-light)] text-[var(--color-text-soft)] transition-colors"
+        >
+          {focusMode ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
+        </button>
       </div>
 
       {/* Tags bar */}
-      <div className="flex items-center gap-2 px-6 py-2 border-b border-[var(--color-gray-border)] flex-wrap">
+      <div className={`items-center gap-2 px-3 sm:px-6 py-2 border-b border-[var(--color-gray-border)] flex-wrap ${focusMode ? 'hidden' : 'flex'}`}>
         <Tag size={13} className="text-[var(--color-gray-mid)] flex-shrink-0" />
         {tags.map((tag) => (
           <span
@@ -528,15 +552,24 @@ export function NoteEditor({ note, notebook, section, siblings, moveTargets, use
           onStatusChange={setInkStatus}
           onObjectsTextChange={handleObjectsText}
           header={
-            <input
-              type="text"
-              value={title}
-              onChange={(e) => { setTitle(e.target.value); setSaveStatus('unsaved'); }}
-              onBlur={() => saveStatus === 'unsaved' && doSave()}
-              placeholder="Título de la página"
-              aria-label="Título de la página"
-              className="w-full text-3xl font-bold bg-transparent text-[var(--color-text)] border-none outline-none placeholder:text-[var(--color-gray-border)]"
-            />
+            // Como en OneNote: el título escrito en la esquina superior
+            // izquierda del papel, subrayado, con la fecha y la hora de
+            // creación debajo. Hereda el color de tinta del papel.
+            <div className="max-w-[560px]">
+              <input
+                type="text"
+                value={title}
+                onChange={(e) => { setTitle(e.target.value); setSaveStatus('unsaved'); }}
+                onBlur={() => saveStatus === 'unsaved' && doSave()}
+                placeholder="Título de la página"
+                aria-label="Título de la página"
+                className="w-full text-[28px] leading-tight font-semibold bg-transparent text-inherit border-0 border-b border-current/25 focus:border-[var(--color-primary)] outline-none pb-1 placeholder:text-current placeholder:opacity-35"
+              />
+              <p className="mt-1.5 flex gap-4 text-[13px] opacity-60">
+                <LocalTimestamp value={note.created_at} format="date" />
+                <LocalTimestamp value={note.created_at} format="time" />
+              </p>
+            </div>
           }
         >
           <EditorContent editor={editor} />

@@ -1,8 +1,9 @@
 import type { CanvasObject } from '../types';
 import type { Box } from '../ink/geometry';
-import { pointInPolygon } from '../ink/geometry';
+import { distanceToSegment, pointInPolygon } from '../ink/geometry';
 import { round1 } from '../ink/points';
 import { MIN_OBJECT_SIZE, isLine } from './objects';
+import { shapeOutline } from './shapes';
 
 /**
  * Geometría de los objetos de la página: rotación alrededor del centro,
@@ -161,6 +162,42 @@ export function scaleObject<T extends CanvasObject>(o: T, s: number, ox: number,
     return { ...next, data: { ...next.data, strokeWidth: round1(Math.min(24, Math.max(0.5, next.data.strokeWidth * s))) } } as T;
   }
   return next;
+}
+
+/**
+ * ¿Toca el círculo del borrador (x, y, radius) la forma? Solo las formas se
+ * borran con el borrador; gráficas y planos cartesianos no (se eliminan desde
+ * su pestaña o con el lazo), para no perder datos por rozarlos.
+ *
+ * Cuenta el contorno con su grosor. El interior solo cuenta si la forma
+ * tiene relleno: así borrar la tinta escrita dentro de un recuadro no se
+ * lleva el recuadro.
+ */
+export function objectHitTest(o: CanvasObject, x: number, y: number, radius: number): boolean {
+  if (o.type !== 'shape') return false;
+  const b = objectBounds(o);
+  if (x < b.minX - radius || x > b.maxX + radius || y < b.minY - radius || y > b.maxY + radius) return false;
+
+  // Punto del borrador en el sistema local de la forma (caja sin rotar).
+  const local = rotatePoint({ x, y }, objectCenter(o), -o.rotation);
+  const lx = local.x - o.x;
+  const ly = local.y - o.y;
+  const outline = shapeOutline(o.data.kind, o.width, o.height);
+  const reach = radius + o.data.strokeWidth / 2;
+  const closed = outline.length > 2;
+  const segments = closed ? outline.length : outline.length - 1;
+  for (let i = 0; i < segments; i++) {
+    const [ax, ay] = outline[i];
+    const [bx, by] = outline[(i + 1) % outline.length];
+    if (distanceToSegment(lx, ly, ax, ay, bx, by) <= reach) return true;
+  }
+  return closed && o.data.fill !== null && pointInPolygon(lx, ly, outline.flat());
+}
+
+/** Quita las formas que toca el borrador. Si no toca ninguna, devuelve la misma lista. */
+export function eraseObjects(objects: CanvasObject[], x: number, y: number, radius: number): { objects: CanvasObject[]; changed: boolean } {
+  const next = objects.filter((o) => !objectHitTest(o, x, y, radius));
+  return next.length === objects.length ? { objects, changed: false } : { objects: next, changed: true };
 }
 
 /** El lazo selecciona un objeto si encierra su centro. */

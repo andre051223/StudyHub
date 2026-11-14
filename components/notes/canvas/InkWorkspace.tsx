@@ -1,7 +1,7 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, BarChart3, Grid3x3, PanelBottom, PanelTop, PenLine, Shapes } from 'lucide-react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { AlertTriangle, BarChart3, Grid3x3, Minus, PanelBottom, PanelTop, PenLine, Plus, Shapes } from 'lucide-react';
 import { toast } from 'sonner';
 import type { CanvasObject, NoteCanvas, PaperType, ShapeKind } from '@/lib/types';
 import { createClient } from '@/lib/supabase/client';
@@ -14,7 +14,8 @@ import { Divider } from '../editor/ribbon';
 import { NotePage, type EditMode, type NotePageHandle } from './NotePage';
 import { PenToolbar } from './PenToolbar';
 import { PaperMenu } from './PaperMenu';
-import { useInkSettings } from './useInkSettings';
+import { clampPageZoom, useInkSettings } from './useInkSettings';
+import { PAGE_WIDTH } from '@/lib/ink/points';
 import { useCanvasPersistence, type SaveStatus } from './useCanvasPersistence';
 import { InsertObjectsGroup, ObjectToolbar } from './objects/ObjectToolbar';
 import { CartesianEditorModal, ChartEditorModal } from './objects/ObjectEditors';
@@ -34,6 +35,24 @@ const DRAW_TAB = 'draw';
 const INSERT_TAB = 'insert';
 const OBJECT_TAB = 'object';
 
+/** Niveles de los botones de zoom. */
+const ZOOM_STEPS = [0.5, 0.67, 0.75, 0.9, 1, 1.25, 1.5, 1.75, 2, 2.5, 3];
+/**
+ * Con al menos este ancho disponible (tablet, pantalla dividida) «ajustar al
+ * ancho» no baja de MIN_TABLET_FIT: la letra seguiría siendo legible y la
+ * hoja se desplaza en horizontal. En un teléfono sí se ajusta al ancho.
+ */
+const TABLET_WIDTH = 480;
+const MIN_TABLET_FIT = 0.75;
+/** Relleno horizontal de NotePage (px-2) más un margen. */
+const PAGE_GUTTER = 24;
+
+function fitScale(available: number): number {
+  const fit = available / PAGE_WIDTH;
+  const floor = available >= TABLET_WIDTH ? MIN_TABLET_FIT : 0.3;
+  return Math.min(1, Math.max(floor, fit));
+}
+
 interface Props {
   noteId: string;
   userId: string;
@@ -46,7 +65,7 @@ interface Props {
    * modo texto; «Dibujar» y la contextual del objeto las añade este componente.
    */
   textTabs: RibbonTextTab[];
-  /** Lo que va encima de la página dentro del área desplazable (el título). */
+  /** Título y fecha: se escriben en la esquina superior izquierda del papel. */
   header: React.ReactNode;
   /** Capa de texto: <EditorContent />. */
   children: React.ReactNode;
@@ -101,6 +120,41 @@ export default function InkWorkspace({
   const dataEditorObject = doc.objects.find((o) => o.id === dataEditorId) ?? null;
 
   useEffect(() => onStatusChange(status), [status, onStatusChange]);
+
+  // ── Zoom y ajuste al ancho ──────────────────────────────────
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const [fit, setFit] = useState(1);
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const measure = () => setFit(fitScale(el.clientWidth - PAGE_GUTTER));
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const scale = settings.pageZoom ?? fit;
+  const setScale = useCallback((next: number | null) => update({ pageZoom: next === null ? null : clampPageZoom(next) }), [update]);
+
+  // Al cambiar el zoom se conserva el punto central de la vista.
+  const previousScale = useRef(scale);
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    const prev = previousScale.current;
+    previousScale.current = scale;
+    if (!el || prev === scale) return;
+    const ratio = scale / prev;
+    const cx = el.scrollLeft + el.clientWidth / 2;
+    const cy = el.scrollTop + el.clientHeight / 2;
+    el.scrollLeft = cx * ratio - el.clientWidth / 2;
+    el.scrollTop = cy * ratio - el.clientHeight / 2;
+  }, [scale]);
+
+  function stepZoom(direction: 1 | -1) {
+    const next =
+      direction > 0 ? ZOOM_STEPS.find((z) => z > scale + 0.01) : [...ZOOM_STEPS].reverse().find((z) => z < scale - 0.01);
+    if (next !== undefined) setScale(next);
+  }
 
   // El texto de los objetos va a notes.content_text (lo guarda NoteEditor).
   const objectsText = useMemo(() => objectsSearchText(doc.objects), [doc.objects]);
@@ -392,8 +446,8 @@ export default function InkWorkspace({
       )}
 
       {/* Página */}
-      <div data-ink-scroll className="flex-1 overflow-auto bg-[var(--color-bg)]">
-        <div className="max-w-[1008px] mx-auto px-2 sm:px-6 pt-6">{header}</div>
+      <div className="relative flex-1 min-h-0 flex flex-col">
+      <div ref={scrollRef} data-ink-scroll className="flex-1 overflow-auto overscroll-contain bg-[var(--color-bg)]">
         <NotePage
           ref={pageApi}
           mode={mode}
@@ -416,9 +470,19 @@ export default function InkWorkspace({
           onEditObject={setDataEditorId}
           editingTextId={editingTextId}
           onEditText={setEditingTextId}
+          scale={scale}
+          onScaleChange={setScale}
+          titleBlock={header}
         >
           {children}
         </NotePage>
+      </div>
+      <ZoomControls
+        scale={scale}
+        fitted={settings.pageZoom === null}
+        onStep={stepZoom}
+        onToggleFit={() => setScale(settings.pageZoom === null ? 1 : null)}
+      />
       </div>
 
       {dataEditorObject?.type === 'chart' && (
@@ -441,6 +505,49 @@ export default function InkWorkspace({
           }}
         />
       )}
+    </div>
+  );
+}
+
+/**
+ * Zoom de la hoja, flotando en la esquina inferior derecha: −, porcentaje
+ * (alterna entre «ajustar al ancho» y 100 %) y +. Con dos dedos también se
+ * hace zoom en modo dibujo.
+ */
+function ZoomControls({
+  scale,
+  fitted,
+  onStep,
+  onToggleFit,
+}: {
+  scale: number;
+  fitted: boolean;
+  onStep: (direction: 1 | -1) => void;
+  onToggleFit: () => void;
+}) {
+  const btn =
+    'inline-flex items-center justify-center h-9 pointer-coarse:h-11 rounded-full text-[var(--color-text-soft)] hover:bg-[var(--color-gray-light)] hover:text-[var(--color-text)] disabled:opacity-40';
+  return (
+    <div
+      role="group"
+      aria-label="Zoom de la página"
+      className="absolute right-3 bottom-3 z-20 flex items-center gap-0.5 rounded-full bg-[var(--color-surface)] border border-[var(--color-gray-border)] shadow-[var(--shadow-card)] p-0.5"
+    >
+      <button type="button" onClick={() => onStep(-1)} disabled={scale <= 0.5} aria-label="Alejar" title="Alejar" className={cn(btn, 'w-9 pointer-coarse:w-11')}>
+        <Minus size={16} />
+      </button>
+      <button
+        type="button"
+        onClick={onToggleFit}
+        title={fitted ? 'Ver al 100 %' : 'Ajustar al ancho'}
+        aria-label={`Zoom ${Math.round(scale * 100)} %. ${fitted ? 'Ver al 100 %' : 'Ajustar al ancho'}`}
+        className={cn(btn, 'px-2 min-w-14 text-xs font-medium tabular-nums')}
+      >
+        {fitted ? 'Ajustar' : `${Math.round(scale * 100)} %`}
+      </button>
+      <button type="button" onClick={() => onStep(1)} disabled={scale >= 3} aria-label="Acercar" title="Acercar" className={cn(btn, 'w-9 pointer-coarse:w-11')}>
+        <Plus size={16} />
+      </button>
     </div>
   );
 }

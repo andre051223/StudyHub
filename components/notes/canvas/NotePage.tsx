@@ -1,10 +1,10 @@
 'use client';
 
-import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { Copy, Shapes, Trash2, X } from 'lucide-react';
 import type { CanvasObject, InkStroke, PaperType, ShapeData, ShapeKind } from '@/lib/types';
 import { createShape, SHAPE_LABELS } from '@/lib/canvas/objects';
-import { lineFromEndpoints as lineBox, objectBounds, objectInLasso, scaleObject, translateObject } from '@/lib/canvas/transform';
+import { eraseObjects, lineFromEndpoints as lineBox, objectBounds, objectInLasso, scaleObject, translateObject } from '@/lib/canvas/transform';
 import { recognizeShape, type RecognizedShape } from '@/lib/ink/recognize';
 import { ObjectLayer } from './objects/ObjectLayer';
 import { PAGE_WIDTH, clampPressure, flattenTriples, type Triple } from '@/lib/ink/points';
@@ -44,6 +44,12 @@ interface Props {
   onEditObject: (id: string) => void;
   editingTextId: string | null;
   onEditText: (id: string | null) => void;
+  /** Escala de pantalla (píxeles por unidad lógica); la decide InkWorkspace. */
+  scale: number;
+  /** Pellizco con dos dedos: nueva escala absoluta. */
+  onScaleChange: (scale: number) => void;
+  /** Título y fecha, escritos en la esquina superior izquierda del papel. */
+  titleBlock: React.ReactNode;
   /** Capa de texto: el editor Tiptap. */
   children: React.ReactNode;
   ref?: React.Ref<NotePageHandle>;
@@ -63,8 +69,8 @@ const HOLD_TOLERANCE = 3;
 /** Margen que se deja bajo lo último escrito o dibujado antes de crecer. */
 const GROW_MARGIN = 240;
 const GROW_STEP = 480;
-const MIN_ZOOM = 0.5;
-const MAX_ZOOM = 3;
+/** Alto mínimo de la franja del título, en unidades lógicas. */
+const TITLE_MIN_HEIGHT = 120;
 
 type Interaction =
   | {
@@ -76,7 +82,7 @@ type Interaction =
       holdAt: { x: number; y: number };
       held: boolean;
     }
-  | { kind: 'erase'; pointerId: number; whole: boolean; working: InkStroke[]; changed: boolean }
+  | { kind: 'erase'; pointerId: number; whole: boolean; working: InkStroke[]; workingObjects: CanvasObject[]; changed: boolean }
   | { kind: 'lasso'; pointerId: number; polygon: number[] }
   | { kind: 'move'; pointerId: number; startX: number; startY: number; base: InkStroke[]; baseObjects: CanvasObject[] }
   | {
@@ -135,6 +141,9 @@ export function NotePage({
   onEditObject,
   editingTextId,
   onEditText,
+  scale,
+  onScaleChange,
+  titleBlock,
   children,
   ref,
 }: Props) {
@@ -145,9 +154,6 @@ export function NotePage({
   const inkCanvas = useRef<HTMLCanvasElement>(null);
   const liveCanvas = useRef<HTMLCanvasElement>(null);
 
-  const [fit, setFit] = useState(1);
-  const [zoom, setZoom] = useState(1);
-  const scale = fit * zoom;
   const scaleRef = useRef(scale);
   const [preview, setPreviewState] = useState<Preview | null>(null);
   const previewRef = useRef<Preview | null>(null);
@@ -210,20 +216,6 @@ export function NotePage({
     },
     []
   );
-
-  // ── Escala: el ancho lógico encaja en el contenedor ─────────
-  useLayoutEffect(() => {
-    const el = outerRef.current;
-    if (!el) return;
-    const update = () => {
-      const available = el.clientWidth - 16;
-      setFit(Math.min(1, Math.max(0.3, available / PAGE_WIDTH)));
-    };
-    update();
-    const ro = new ResizeObserver(update);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
 
   // ── La página crece con el texto ────────────────────────────
   useEffect(() => {
@@ -327,7 +319,7 @@ export function NotePage({
     const cy = pts.reduce((a, p) => a + p.y, 0) / pts.length;
     gesture.current = {
       startDist: pts.length >= 2 ? Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y) : 0,
-      startZoom: zoom,
+      startZoom: scaleRef.current,
       lastX: cx,
       lastY: cy,
     };
@@ -344,7 +336,7 @@ export function NotePage({
     g.lastY = cy;
     if (pts.length >= 2 && g.startDist > 0) {
       const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
-      setZoom(Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, g.startZoom * (dist / g.startDist))));
+      onScaleChange(g.startZoom * (dist / g.startDist));
     }
   }
 
@@ -360,7 +352,14 @@ export function NotePage({
       onSelectionChange(new Set());
       interaction.current = { kind: 'lasso', pointerId: e.pointerId, polygon: [p[0], p[1]] };
     } else if (tool === 'eraser-stroke' || tool === 'eraser-area') {
-      interaction.current = { kind: 'erase', pointerId: e.pointerId, whole: tool === 'eraser-stroke', working: d.strokes, changed: false };
+      interaction.current = {
+        kind: 'erase',
+        pointerId: e.pointerId,
+        whole: tool === 'eraser-stroke',
+        working: d.strokes,
+        workingObjects: d.objects,
+        changed: false,
+      };
       eraseAt(p[0], p[1]);
     } else if (isInkTool(tool)) {
       interaction.current = { kind: 'ink', pointerId: e.pointerId, tool, points: [p], holdAt: { x: p[0], y: p[1] }, held: false };
@@ -375,10 +374,14 @@ export function NotePage({
     if (act?.kind !== 'erase') return;
     const r = latest.current.settings.eraserSize / 2;
     const res = act.whole ? eraseWholeStrokes(act.working, x, y, r) : eraseArea(act.working, x, y, r, newInkId);
-    if (res.changed) {
+    // Las formas no se pueden partir: con cualquiera de los dos borradores se
+    // quitan enteras al tocar su contorno (o su interior si tienen relleno).
+    const objs = eraseObjects(act.workingObjects, x, y, r);
+    if (res.changed || objs.changed) {
       act.working = res.strokes;
+      act.workingObjects = objs.objects;
       act.changed = true;
-      setPreview({ strokes: res.strokes, objects: latest.current.doc.objects });
+      setPreview({ strokes: res.strokes, objects: objs.objects });
     }
   }
 
@@ -560,7 +563,7 @@ export function NotePage({
         if (shape) setOffer({ strokeId: stroke.id, shape });
       }
     } else if (act.kind === 'erase') {
-      if (act.changed && !cancelled) commit({ ...d, strokes: act.working });
+      if (act.changed && !cancelled) commit({ strokes: act.working, objects: act.workingObjects });
       setPreview(null);
     } else if (act.kind === 'lasso' && !cancelled) {
       const ids = [
@@ -708,31 +711,49 @@ export function NotePage({
           ? 'none'
           : 'crosshair';
 
+  // Franja del título, encima de las capas y no dentro del texto: así no
+  // desplaza la tinta ya dibujada en páginas existentes. Alto múltiplo del
+  // interlineado.
+  const titleHeight = Math.ceil(TITLE_MIN_HEIGHT / Math.max(4, s)) * Math.max(4, s);
+  const paperStyle = paperBackground(paperType, s, { color: settings.paperColor, margin: hasMargin });
+
   return (
-    <div ref={outerRef} className="w-full flex flex-col items-center py-4 sm:py-6">
-      {zoom !== 1 && (
-        <button
-          type="button"
-          onClick={() => setZoom(1)}
-          className="sticky top-2 z-30 mb-2 px-3 py-1 rounded-full text-xs bg-[var(--color-surface)] border border-[var(--color-gray-border)] text-[var(--color-text-soft)] shadow-[var(--shadow-card)]"
-        >
-          Zoom {Math.round(zoom * 100)} % · Restablecer
-        </button>
-      )}
+    // items-start + mx-auto en la hoja: si la hoja es más ancha que la vista
+    // (zoom, tablet, pantalla dividida) se desborda solo por la derecha y se
+    // puede desplazar en horizontal. Con items-center se salía por la
+    // izquierda, fuera del alcance del scroll.
+    <div ref={outerRef} className="w-full flex flex-col items-start py-4 sm:py-6 px-2">
       <div
-        className="relative shadow-[0_2px_18px_rgba(0,0,0,0.12)] rounded-sm shrink-0"
-        style={{ width: PAGE_WIDTH * scale, height: pageHeight * scale }}
+        className="relative mx-auto shadow-[0_2px_18px_rgba(0,0,0,0.12)] rounded-sm shrink-0"
+        style={{ width: PAGE_WIDTH * scale, height: (titleHeight + pageHeight) * scale }}
       >
         <div
-          ref={pageRef}
-          className="note-page absolute left-0 top-0 origin-top-left overflow-hidden rounded-sm select-text"
+          className="absolute left-0 top-0 origin-top-left overflow-hidden rounded-t-sm"
           style={{
+            width: PAGE_WIDTH,
+            height: titleHeight,
+            transform: `scale(${scale})`,
+            // Como en OneNote, los renglones empiezan debajo del título.
+            backgroundColor: palette.background,
+            color: palette.text,
+            paddingTop: Math.max(16, s * 0.75),
+            paddingLeft: hasMargin ? MARGIN_X + 24 : 64,
+            paddingRight: 64,
+          }}
+        >
+          {titleBlock}
+        </div>
+        <div
+          ref={pageRef}
+          className="note-page absolute left-0 origin-top-left overflow-hidden rounded-b-sm select-text"
+          style={{
+            top: titleHeight * scale,
             width: PAGE_WIDTH,
             height: pageHeight,
             transform: `scale(${scale})`,
             touchAction: mode === 'draw' ? 'none' : 'auto',
             cursor,
-            ...paperBackground(paperType, s, { color: settings.paperColor, margin: hasMargin }),
+            ...paperStyle,
           }}
           onPointerDownCapture={handlePointerDownCapture}
           onPointerDown={handlePointerDown}
@@ -840,7 +861,7 @@ export function NotePage({
         </div>
       </div>
       {penOnly && mode === 'draw' && (
-        <p className="text-meta mt-2">Solo el lápiz dibuja: usa el dedo para desplazarte y pellizca para hacer zoom.</p>
+        <p className="text-meta mt-2 self-center text-center">Solo el lápiz dibuja: usa el dedo para desplazarte y pellizca para hacer zoom.</p>
       )}
     </div>
   );
