@@ -223,9 +223,11 @@ StudyHub/
 │   ├── deadlines.test.ts             # Tests de lib/deadlines.ts (vitest)
 │   ├── habits.ts + .test.ts          # ÚNICA fuente de las métricas de hábitos (ver §5.7)
 │   ├── clock.ts + .test.ts           # Reloj de Colombia: desfase con el servidor, formato
+│   ├── autosave.ts + .test.ts        # Reglas puras del autoguardado: snapshotOf, shouldSave, retryDelay
 │   ├── ink/                          # Tinta, funciones puras (ver §5.8): points, geometry,
 │   │                                 # simplify, eraser, calligraphy, recognize, history,
-│   │                                 # merge, serialize, tools, ids + ink.test.ts
+│   │                                 # merge, serialize, tools, ids + ink.test.ts,
+│   │                                 # input (+ input.test.ts): modo de entrada y routePointer
 │   ├── canvas/                       # Objetos de la página: objects, transform, shapes
 │   │                                 # + canvas.test.ts
 │   ├── math/expression.ts + .test.ts # Analizador seguro de y = f(x)
@@ -234,7 +236,8 @@ StudyHub/
 │   ├── types.ts                      # Tipos de dominio compartidos (Profile, Note, Task, …)
 │   └── utils.ts                      # cn() y utilidades
 ├── hooks/
-│   └── useMediaQuery.ts              # Suscripción a media queries (rejilla 2×2 del Kanban)
+│   ├── useMediaQuery.ts              # Suscripción a media queries (rejilla 2×2 del Kanban)
+│   └── useAutosave.ts                # Autoguardado con espera, sin bucles, reintentos y toasts con id (§5.8)
 ├── public/
 │   ├── studyhub.wsdl                 # Contrato del servicio SOAP
 │   ├── sw.js · offline.html          # Service worker (caché studyhub-v4) y página sin conexión
@@ -322,7 +325,7 @@ llegaban a ejecutarse nunca. La regla ahora es explícita:
 | Crear/renombrar/recolorear/reordenar/eliminar cuaderno y sección | **Server Action** (`notes/actions.ts`) | longitudes, color hex, `position` y pertenencia del cuaderno padre |
 | Mover una página a otra sección | **Server Action** (`movePageAction`) | comprueba que la sección destino sea del usuario y recalcula `position` |
 | Crear/borrar página | Supabase directo (`components/notes/createPage.ts`) | solo aplica valores por defecto |
-| Autoguardado del texto de la página, subida de imágenes | Supabase directo | alta frecuencia (1 s tras escribir) y Storage es del cliente |
+| Autoguardado del texto de la página, subida de imágenes | Supabase directo (`useAutosave`) | alta frecuencia (1 s tras escribir) y Storage es del cliente |
 | Autoguardado de tinta y objetos (`note_canvas`) | Supabase directo (`useCanvasPersistence`) | alta frecuencia (1,5 s tras el último trazo); control de versión optimista, ver §5.8 |
 | Cambiar el papel de una página | Supabase directo | flip de estado; lo valida `updatePaperSchema` y el CHECK de `paper_spacing` |
 
@@ -402,18 +405,65 @@ carguen trazos. Trazo: `{ id, tool, color, size, opacity, points }` con
 campo a campo (`lib/ink/serialize.ts`, `lib/canvas/objects.ts`): un trazo u objeto corrupto
 se descarta en vez de romper la página.
 
-**Guardado (`useCanvasPersistence`).** Autoguardado 1,5 s después del último cambio, leyendo
-por `ref`. Control de versión optimista: `UPDATE … WHERE version = v`. Si otra pestaña guardó
+**Guardado del texto (`hooks/useAutosave.ts` + `lib/autosave.ts`).** `NoteEditor` usa
+`useAutosave({ getSnapshot, save, delayMs: 1000, errorToastId: 'note-save-error' })`.
+Reglas que hay que respetar al tocarlo (rompían la tablet: un UPDATE por segundo para
+siempre y alertas acumuladas al volver de segundo plano):
+
+- **Solo `markDirty()` programa un guardado**; ningún efecto depende del estado de guardado.
+  Lo llaman `onUpdate` de Tiptap, el título, `addTag`/`removeTag` y el texto de los objetos.
+- Antes de cada petición se compara `snapshotOf(campos)` (claves ordenadas) con la última
+  guardada (`shouldSave`); si son iguales no hay petición. La instantánea de la nota tal como
+  llega (normalizada por Tiptap en `onCreate`) se registra con `resetBaseline()`: abrir una
+  página no guarda nada.
+- Un guardado a la vez; «Guardando…» solo si tarda más de 400 ms (`SLOW_SAVE_MS`).
+- Sin conexión o con la petición fallida → estado `'offline'` («Sin conexión · se guardará al
+  reconectar»), reintento con `retryDelay` (2, 4, 8, 16 s, tope 30 s) y en el evento `online`.
+- En segundo plano: un `flush()` y se suspenden temporizadores y reintentos; `pagehide` también
+  hace `flush()`. `beforeunload` solo avisa si hay cambios reales.
+- Toasts siempre con id (`note-save-error`, `ink-save-error`, `ink-merge`), solo con la pestaña
+  visible y conexión, y a partir del segundo fallo seguido. El `<Toaster>` tiene `visibleToasts={3}`.
+- El cliente de Supabase se memoriza (`useMemo`) en todo componente que lo use en callbacks.
+
+**Guardado de tinta y objetos (`useCanvasPersistence`).** Autoguardado 1,5 s después del
+último cambio, leyendo por `ref`, con las mismas reglas de conexión, segundo plano y toasts.
+Control de versión optimista: `UPDATE … WHERE version = v`. Si otra pestaña guardó
 antes, se trae lo suyo y se **combina a tres bandas por id** (`lib/ink/merge.ts`), así no se
 pierde el trabajo de ninguna. Deshacer/rehacer con pila propia (`lib/ink/history.ts`, 100
-pasos), separada de la de Tiptap. Aviso a partir de 2 MB (`MAX_CANVAS_BYTES`).
+pasos), separada de la de Tiptap. Aviso a partir de 2 MB (`MAX_CANVAS_BYTES`). El indicador
+de la barra muestra el peor estado de los dos: `offline` > `unsaved` > `saving` > `saved`.
 
-**Modos.** La pestaña de la cinta es el modo: «Dibujar» → tinta; el resto → texto y objetos.
-Pointer Events para lápiz, ratón y dedo (sin APIs propietarias): presión, `getCoalescedEvents`,
-rechazo de palma («Dibujar solo con el lápiz», automático al detectar `pointerType === 'pen'`),
-botón lateral o extremo borrador (`buttons & 2`, `buttons & 32`) como borrador temporal, y
-cambio automático a dibujo al tocar con el lápiz. Los ajustes del lápiz se recuerdan en
-`localStorage` (`studyhub_ink_settings`), con `try/catch`.
+**Modo de entrada (`lib/ink/input.ts`, ajuste `inputMode`).** Es **independiente de la
+pestaña**: «Dibujar» solo muestra las herramientas de lápiz e «Inicio»/«Insertar» las de texto.
+Se elige con el control segmentado de la barra superior (`InputModeSelector`, que
+`InkWorkspace` pinta con un portal en el hueco `modeSlot` de `NoteEditor`) o con Alt+M:
+
+| `inputMode` | Lápiz | Dedo | Ratón |
+|---|---|---|---|
+| `auto` «Lápiz y teclado» (por defecto) | dibuja | desplaza, zoom, cursor | texto |
+| `draw` «Solo dibujo» | dibuja | dibuja (dos dedos: zoom y desplazamiento) | dibuja |
+| `text` «Solo texto» | cursor y selección | desplaza, cursor | texto |
+
+`routePointer()` decide cada `pointerdown` (`ink` · `eraser` · `text` · `gesture` · `object`);
+el botón lateral o el extremo borrador (`buttons & 2`, `buttons & 32`) borran en `auto` y
+`draw`. `NotePage` lo aplica en `onPointerDownCapture`: con `ink`/`eraser` hace
+`preventDefault()` + `stopPropagation()`, así el editor **no pierde el foco** y el teclado
+sigue escribiendo mientras el lápiz dibuja. Con `touch-action: pan-x pan-y` Chrome para
+Android desplazaría con el lápiz y cortaría el trazo: escuchas `touchstart`/`touchmove` nativas
+y no pasivas lo cancelan mientras dibuja un lápiz. Los controles propios de la tinta llevan
+`data-ink-ui` y la captura los deja pasar. Ctrl+Z en `auto` deshace la última capa modificada
+(`lastLayerRef`: `'ink'` en cada `commit` de la tinta, `'text'` en `onUpdate` de Tiptap). Los
+ajustes del lápiz se recuerdan en `localStorage` (`studyhub_ink_settings`), con `try/catch`;
+los antiguos `penOnly`/`autoSwitch` migran a `inputMode: 'auto'`.
+
+**Zoom y desplazamiento.** El pellizco es propio de la hoja en todos los modos: escuchas
+táctiles nativas en `[data-ink-scroll]` (no Pointer Events: con `pan-x pan-y` el navegador
+envía `pointercancel` en cuanto los dedos se mueven), zoom alrededor del punto medio de los
+dedos y la escala en un estado local (`liveScale`) que solo se confirma en `pageZoom` al
+soltar; la resolución de los `<canvas>` usa la escala confirmada (`renderScale`). **Regla de
+maquetación:** todo contenedor flex que contenga algo de ancho fijo (la hoja mide
+`PAGE_WIDTH * scale`) lleva `min-w-0` en toda la cadena, o el hijo flex crece con su contenido
+(`min-width: auto`) y el scroll horizontal nunca aparece.
 
 **Texto (`components/notes/editor/`).** `buildEditorExtensions()` reúne las extensiones.
 Tres son propias: `Indent` (Tab / Mayús+Tab fuera de listas y tablas, `data-indent`),
@@ -673,7 +723,8 @@ de 10 del temporizador.
   - La cinta se fija arriba o abajo; en pantallas táctiles los botones miden 44 × 44 px.
 - Menú de papel: tipo, separación, color del papel (blanco, crema, gris oscuro) y margen rojo.
 - Autoguardado del texto (1 s) y de la tinta (1,5 s) con un indicador común Guardado /
-  Guardando / Sin guardar. Eliminar página con confirmación.
+  Guardando / Sin guardar / Sin conexión. Selector de modo de entrada «Lápiz y teclado» /
+  «Solo dibujo» / «Solo texto» junto al indicador (Alt+M). Eliminar página con confirmación.
 
 ### 8.2 Tareas (`/tasks`)
 - Kanban de 4 cuadrantes (matriz de Eisenhower) con `@dnd-kit`. Acentos de color por cuadrante
@@ -821,6 +872,10 @@ de 10 del temporizador.
 - **Nunca `eval` ni `new Function`** para evaluar entrada del usuario (§5.8).
 - Botones táctiles de al menos **44 × 44 px** (`pointer-coarse:` en Tailwind) en las pantallas
   que se usan con lápiz o dedo.
+- **`min-w-0` en la cadena de contenedores flex** que envuelve contenido de ancho fijo (la
+  hoja de las páginas): sin él el contenedor de scroll crece con el contenido y no desborda.
+- **Autoguardado:** nunca un efecto que dependa del estado de guardado; usar `useAutosave`
+  (o sus reglas, §5.8) y toasts de error siempre con `id`.
 - **RLS activado** en todas las tablas; nunca confiar solo en el filtrado de la aplicación.
 - **Sin secretos en el código**: todo por variables de entorno.
 - UI theme-aware: usar variables CSS de superficie para que el modo oscuro funcione sin

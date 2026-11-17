@@ -4,7 +4,7 @@ import { useState, useCallback, useRef, useEffect, useMemo, useSyncExternalStore
 import NextLink from 'next/link';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
-import { useEditor, useEditorState, EditorContent } from '@tiptap/react';
+import { useEditor, useEditorState, EditorContent, type Editor } from '@tiptap/react';
 import {
   ArrowLeft,
   Home,
@@ -30,6 +30,8 @@ import { LocalTimestamp } from '@/components/shared/LocalTimestamp';
 import { createPage } from './createPage';
 import type { NoteCanvas } from '@/lib/types';
 import type { SaveStatus } from './canvas/useCanvasPersistence';
+import { useAutosave } from '@/hooks/useAutosave';
+import { snapshotOf } from '@/lib/autosave';
 import type { RibbonTextTab } from './canvas/InkWorkspace';
 import { buildEditorExtensions } from './editor/extensions';
 import { objectsSearchText } from '@/lib/canvas/objects';
@@ -109,7 +111,9 @@ function subscribePanel(listener: () => void) {
 }
 
 export function NoteEditor({ note, notebook, section, siblings, moveTargets, userId, initialCanvas }: Props) {
-  const supabase = createClient();
+  // Memorizado: un cliente nuevo en cada render cambiaba la identidad de las
+  // funciones de guardado y volvía a disparar efectos.
+  const supabase = useMemo(() => createClient(), []);
   const router = useRouter();
   const confirm = useConfirm();
   const [title, setTitle] = useState(note.title);
@@ -120,10 +124,57 @@ export function NoteEditor({ note, notebook, section, siblings, moveTargets, use
   const [creatingPage, setCreatingPage] = useState(false);
   const [tags, setTags] = useState<string[]>(note.tags ?? []);
   const [tagInput, setTagInput] = useState('');
-  const [saveStatus, setSaveStatus] = useState<SaveStatus>('saved');
   const [inkStatus, setInkStatus] = useState<SaveStatus>('saved');
-  const saveTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** Hueco de la barra superior donde InkWorkspace pinta el selector de modo. */
+  const [modeSlot, setModeSlot] = useState<HTMLDivElement | null>(null);
   const sectionHref = `/notes/cuaderno/${notebook.id}?seccion=${section.id}`;
+
+  // El autoguardado lee los campos por ref, nunca de un closure congelado: un
+  // setTimeout que cerraba sobre el título inicial lo revertía un segundo
+  // después de cambiarlo. Los manejadores actualizan el ref en el acto (para
+  // `flush()` inmediato) y el efecto lo mantiene al día en cada render.
+  const fieldsRef = useRef({ title, tags });
+  useEffect(() => {
+    fieldsRef.current = { title, tags };
+  }, [title, tags]);
+
+  // Texto de los objetos de la página (formas, gráficas). Arranca con el de lo
+  // guardado, así abrir la página no provoca un guardado de más.
+  const objectsTextRef = useRef<string>(objectsSearchText(normalizeObjects(initialCanvas?.objects)));
+
+  // `onUpdate` se define en el primer render, cuando useEditor todavía puede
+  // devolver null, así que el editor también se lee por ref.
+  const editorRef = useRef<Editor | null>(null);
+
+  /** Última capa modificada, para que Ctrl+Z deshaga lo último hecho (texto o tinta). */
+  const lastLayerRef = useRef<'ink' | 'text' | null>(null);
+
+  /** Lo que se guarda en `notes`, leído en el momento de guardar. */
+  const readFields = useCallback(() => {
+    const e = editorRef.current;
+    if (!e) return null;
+    const objectsText = objectsTextRef.current;
+    const text = e.getText();
+    return {
+      ...fieldsRef.current,
+      content: e.getJSON(),
+      // El texto de formas y gráficas se añade para que la búsqueda los encuentre.
+      content_text: objectsText ? `${text}\n${objectsText}` : text,
+    };
+  }, []);
+
+  const { status: saveStatus, markDirty, flush, resetBaseline } = useAutosave({
+    getSnapshot: () => snapshotOf(readFields() ?? {}),
+    save: async () => {
+      const fields = readFields();
+      if (!fields) return true;
+      const { error } = await supabase.from('notes').update(fields).eq('id', note.id);
+      return !error;
+    },
+    delayMs: 1000,
+    errorToastId: 'note-save-error',
+    errorMessage: 'No se pudo guardar la página. Revisa tu conexión.',
+  });
 
   const extensions = useMemo(() => buildEditorExtensions(), []);
   const editor = useEditor({
@@ -134,83 +185,33 @@ export function NoteEditor({ note, notebook, section, siblings, moveTargets, use
     immediatelyRender: false,
     extensions,
     content: Object.keys(note.content ?? {}).length > 0 ? note.content : undefined,
+    onCreate: ({ editor: created }) => {
+      // La nota tal como llegó del servidor (ya normalizada por Tiptap) es la
+      // «última guardada»: abrir una página no provoca ningún guardado.
+      editorRef.current = created;
+      resetBaseline();
+    },
     onUpdate: () => {
-      setSaveStatus('unsaved');
-      scheduleAutosave();
+      lastLayerRef.current = 'text';
+      markDirty();
     },
   });
 
-  // La pestaña contextual «Tabla» aparece con el cursor dentro de una tabla.
-  const inTable = useEditorState({ editor, selector: ({ editor: e }) => e?.isActive('table') ?? false }) ?? false;
-
-  // El autoguardado se dispara desde un setTimeout, así que lee los campos a
-  // través de un ref en vez de capturarlos en un closure. Antes
-  // `scheduleAutosave` era un useCallback con dependencias vacías: congelaba
-  // el `doSave` del primer render, que cerraba sobre el título, la carpeta y
-  // los tags iniciales. El contenido se guardaba bien (`editor` es estable),
-  // pero al cambiar el título el guardado automático lo revertía al valor
-  // original un segundo después.
-  // Texto de los objetos de la página (formas, gráficas). Arranca con el de lo
-  // guardado, así abrir la página no provoca un guardado de más.
-  const objectsTextRef = useRef<string>(objectsSearchText(normalizeObjects(initialCanvas?.objects)));
-  const handleObjectsText = useCallback((text: string) => {
-    if (text === objectsTextRef.current) return;
-    objectsTextRef.current = text;
-    setSaveStatus('unsaved');
-  }, []);
-
-  const fieldsRef = useRef({ title, tags });
-  useEffect(() => {
-    fieldsRef.current = { title, tags };
-  }, [title, tags]);
-
-  // `onUpdate` se define en la primera render, cuando useEditor todavía puede
-  // devolver null, así que el editor también se lee por ref.
-  const editorRef = useRef(editor);
   useEffect(() => {
     editorRef.current = editor;
   }, [editor]);
 
-  const doSave = useCallback(async () => {
-    const currentEditor = editorRef.current;
-    if (!currentEditor) return;
-    setSaveStatus('saving');
-    const content = currentEditor.getJSON();
-    // El texto de formas y gráficas se añade para que la búsqueda los encuentre.
-    const objectsText = objectsTextRef.current;
-    const content_text = objectsText ? `${currentEditor.getText()}\n${objectsText}` : currentEditor.getText();
-    const { title: t, tags: g } = fieldsRef.current;
+  // La pestaña contextual «Tabla» aparece con el cursor dentro de una tabla.
+  const inTable = useEditorState({ editor, selector: ({ editor: e }) => e?.isActive('table') ?? false }) ?? false;
 
-    const { error } = await supabase
-      .from('notes')
-      .update({ title: t, content, content_text, tags: g })
-      .eq('id', note.id);
-
-    if (error) {
-      setSaveStatus('unsaved');
-      toast.error('No se pudo guardar la página. Revisa tu conexión.');
-      return;
-    }
-    setSaveStatus('saved');
-  }, [note.id, supabase]);
-
-  const scheduleAutosave = useCallback(() => {
-    if (saveTimeout.current) clearTimeout(saveTimeout.current);
-    saveTimeout.current = setTimeout(doSave, 1000);
-  }, [doSave]);
-
-  // Guardar al cambiar el título o las etiquetas.
-  useEffect(() => {
-    if (saveStatus === 'saved') return;
-    scheduleAutosave();
-  }, [title, tags, saveStatus, scheduleAutosave]);
-
-  // No dejar un guardado pendiente al desmontar (p. ej. al volver a /notes).
-  useEffect(() => {
-    return () => {
-      if (saveTimeout.current) clearTimeout(saveTimeout.current);
-    };
-  }, []);
+  const handleObjectsText = useCallback(
+    (text: string) => {
+      if (text === objectsTextRef.current) return;
+      objectsTextRef.current = text;
+      markDirty();
+    },
+    [markDirty]
+  );
 
   async function handleImageUpload(file: File) {
     const path = `${(await supabase.auth.getUser()).data.user?.id}/${Date.now()}-${file.name}`;
@@ -258,7 +259,7 @@ export function NoteEditor({ note, notebook, section, siblings, moveTargets, use
   async function handleMove(targetId: string) {
     if (!targetId || targetId === section.id) return;
     // Lo pendiente se guarda antes de mover, para no perder lo último escrito.
-    if (saveStatus !== 'saved') await doSave();
+    await flush();
     setMoving(true);
     const result = await movePageAction(note.id, targetId);
     setMoving(false);
@@ -286,14 +287,17 @@ export function NoteEditor({ note, notebook, section, siblings, moveTargets, use
     if (t && !tags.includes(t)) {
       const next = [...tags, t];
       setTags(next);
-      setSaveStatus('unsaved');
+      fieldsRef.current = { ...fieldsRef.current, tags: next };
+      markDirty();
     }
     setTagInput('');
   }
 
   function removeTag(tag: string) {
-    setTags((prev) => prev.filter((t) => t !== tag));
-    setSaveStatus('unsaved');
+    const next = tags.filter((t) => t !== tag);
+    setTags(next);
+    fieldsRef.current = { ...fieldsRef.current, tags: next };
+    markDirty();
   }
 
   if (!editor) return null;
@@ -341,12 +345,15 @@ export function NoteEditor({ note, notebook, section, siblings, moveTargets, use
     </nav>
   );
 
-  // Texto y tinta se guardan por separado; el indicador muestra el peor de los dos.
-  const shownStatus: SaveStatus =
-    saveStatus === 'saving' || inkStatus === 'saving'
-      ? 'saving'
-      : saveStatus === 'unsaved' || inkStatus === 'unsaved'
-        ? 'unsaved'
+  // Texto y tinta se guardan por separado; el indicador muestra el peor de los
+  // dos, con prioridad offline > unsaved > saving > saved.
+  const either = (s: SaveStatus) => saveStatus === s || inkStatus === s;
+  const shownStatus: SaveStatus = either('offline')
+    ? 'offline'
+    : either('unsaved')
+      ? 'unsaved'
+      : either('saving')
+        ? 'saving'
         : 'saved';
 
   // Cinta al estilo de OneNote: «Inicio» (formato), «Dibujar» (la añade
@@ -460,9 +467,13 @@ export function NoteEditor({ note, notebook, section, siblings, moveTargets, use
         {/* Estado de guardado. «Guardado» ya no se pinta con el verde de
             marca: ese color es el de las acciones, y aquí no hay nada que
             pulsar. Un estado en reposo se comunica bajando el tono. */}
+        {/* Selector «Lápiz y teclado / Solo dibujo / Solo texto» (lo pinta
+            InkWorkspace, que es quien tiene los ajustes de la tinta). */}
+        <div ref={setModeSlot} className="ml-auto flex items-center" />
+
         <span
-          className={`ml-auto text-xs flex items-center gap-1.5 ${
-            shownStatus === 'unsaved'
+          className={`text-xs flex items-center gap-1.5 ${
+            shownStatus === 'unsaved' || shownStatus === 'offline'
               ? 'text-amber-600 dark:text-amber-400'
               : 'text-[var(--color-gray-mid)]'
           }`}
@@ -472,6 +483,7 @@ export function NoteEditor({ note, notebook, section, siblings, moveTargets, use
           {shownStatus === 'saved' && <><Check size={12} /> Guardado</>}
           {shownStatus === 'saving' && 'Guardando…'}
           {shownStatus === 'unsaved' && 'Sin guardar'}
+          {shownStatus === 'offline' && 'Sin conexión · se guardará al reconectar'}
         </span>
 
         <button
@@ -523,7 +535,10 @@ export function NoteEditor({ note, notebook, section, siblings, moveTargets, use
         />
       </div>
 
-      <div className="flex-1 flex min-h-0 relative">
+      {/* min-w-0: sin él, InkWorkspace (hijo flex en fila) nunca es más
+          angosto que la hoja y se ensancha con el zoom, así que su scroll
+          nunca se desborda en horizontal. */}
+      <div className="flex-1 flex min-h-0 min-w-0 relative overflow-hidden">
         {panelOpen && (
           <aside className="hidden lg:block w-60 shrink-0 border-r border-[var(--color-gray-border)] bg-[var(--color-surface)]">
             {pagesPanel}
@@ -551,6 +566,8 @@ export function NoteEditor({ note, notebook, section, siblings, moveTargets, use
           textTabs={textTabs}
           onStatusChange={setInkStatus}
           onObjectsTextChange={handleObjectsText}
+          lastLayerRef={lastLayerRef}
+          modeSlot={modeSlot}
           header={
             // Como en OneNote: el título escrito en la esquina superior
             // izquierda del papel, subrayado, con la fecha y la hora de
@@ -559,8 +576,12 @@ export function NoteEditor({ note, notebook, section, siblings, moveTargets, use
               <input
                 type="text"
                 value={title}
-                onChange={(e) => { setTitle(e.target.value); setSaveStatus('unsaved'); }}
-                onBlur={() => saveStatus === 'unsaved' && doSave()}
+                onChange={(e) => {
+                  setTitle(e.target.value);
+                  fieldsRef.current = { ...fieldsRef.current, title: e.target.value };
+                  markDirty();
+                }}
+                onBlur={() => void flush()}
                 placeholder="Título de la página"
                 aria-label="Título de la página"
                 className="w-full text-[28px] leading-tight font-semibold bg-transparent text-inherit border-0 border-b border-current/25 focus:border-[var(--color-primary)] outline-none pb-1 placeholder:text-current placeholder:opacity-35"

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import type { InkTool, LineStyle } from '@/lib/types';
 import { LINE_STYLES } from '@/lib/canvas/objects';
 import { MAX_SIZE, MIN_SIZE, TOOL_DEFAULTS, type DrawTool, INK_TOOLS } from '@/lib/ink/tools';
+import { isInputMode, type InputMode } from '@/lib/ink/input';
 import type { PaperColor } from '../paper';
 
 /** Lápiz guardado en una de las 4 ranuras de favoritos. */
@@ -22,13 +23,15 @@ export interface InkSettings {
   recentColors: string[];
   favorites: (FavoritePen | null)[];
   /**
-   * «Dibujar solo con el lápiz». `null` = automático: se activa la primera vez
-   * que se detecta un lápiz (`pointerType === 'pen'`), salvo que el usuario lo
-   * haya cambiado a mano.
+   * Modo de entrada, independiente de la pestaña de la cinta
+   * (`lib/ink/input.ts`): «Lápiz y teclado» (`auto`, por defecto), «Solo
+   * dibujo» (`draw`) o «Solo texto» (`text`).
    */
-  penOnly: boolean | null;
-  /** Tocar con el lápiz en modo texto pasa a modo dibujo. */
-  autoSwitch: boolean;
+  inputMode: InputMode;
+  /** El usuario eligió el modo a mano (no se le vuelve a sugerir). */
+  inputModeManual: boolean;
+  /** Ya se mostró el aviso del modo lápiz y teclado al detectar un lápiz. */
+  penHintShown: boolean;
   ruler: boolean;
   paperColor: PaperColor;
   paperMargin: boolean;
@@ -77,8 +80,9 @@ function defaults(): InkSettings {
       { tool: 'pen', color: '#dc2626', size: 3 },
       { tool: 'highlighter', color: '#facc15', size: 18 },
     ],
-    penOnly: null,
-    autoSwitch: true,
+    inputMode: 'auto',
+    inputModeManual: false,
+    penHintShown: false,
     ruler: false,
     paperColor: 'white',
     paperMargin: true,
@@ -99,7 +103,15 @@ function load(): InkSettings {
     return base;
   }
   if (!raw || typeof raw !== 'object') return base;
-  const s = raw as Partial<InkSettings>;
+  // `penOnly` y `autoSwitch` son de la versión anterior (el modo iba atado a
+  // la pestaña). Quien tenía activo cualquiera de los dos pasa a «Lápiz y
+  // teclado», que es además el valor por defecto.
+  const s = raw as Partial<InkSettings> & { penOnly?: unknown; autoSwitch?: unknown };
+  const inputMode: InputMode = isInputMode(s.inputMode)
+    ? s.inputMode
+    : s.penOnly === true || s.autoSwitch === true
+      ? 'auto'
+      : base.inputMode;
   const clampSize = (n: unknown, fallback: number) =>
     typeof n === 'number' && Number.isFinite(n) ? Math.min(MAX_SIZE, Math.max(MIN_SIZE, n)) : fallback;
   return {
@@ -121,8 +133,9 @@ function load(): InkSettings {
             f && INK_TOOLS.includes(f.tool) && HEX.test(f.color) ? { ...f, size: clampSize(f.size, 3) } : null
           )
         : base.favorites,
-    penOnly: typeof s.penOnly === 'boolean' ? s.penOnly : null,
-    autoSwitch: typeof s.autoSwitch === 'boolean' ? s.autoSwitch : base.autoSwitch,
+    inputMode,
+    inputModeManual: s.inputModeManual === true && isInputMode(s.inputMode),
+    penHintShown: s.penHintShown === true,
     ruler: false, // La regla no se recuerda: arrancar con ella activa desconcierta.
     paperColor: s.paperColor === 'cream' || s.paperColor === 'dark' ? s.paperColor : 'white',
     paperMargin: typeof s.paperMargin === 'boolean' ? s.paperMargin : base.paperMargin,

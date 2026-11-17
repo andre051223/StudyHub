@@ -326,30 +326,6 @@ export function PenToolbar({
               <label className="flex items-start gap-2 text-sm text-[var(--color-text)]">
                 <input
                   type="checkbox"
-                  checked={settings.penOnly === true}
-                  onChange={(e) => update({ penOnly: e.target.checked })}
-                  className="mt-1 accent-[var(--color-primary)]"
-                />
-                <span>
-                  Dibujar solo con el lápiz
-                  <span className="block text-meta">El dedo desplaza y hace zoom con pellizco. Se activa solo al detectar un lápiz.</span>
-                </span>
-              </label>
-              <label className="flex items-start gap-2 text-sm text-[var(--color-text)]">
-                <input
-                  type="checkbox"
-                  checked={settings.autoSwitch}
-                  onChange={(e) => update({ autoSwitch: e.target.checked })}
-                  className="mt-1 accent-[var(--color-primary)]"
-                />
-                <span>
-                  Pasar a dibujo al tocar con el lápiz
-                  <span className="block text-meta">Si escribes con teclado y tocas la página con el lápiz, empieza a dibujar.</span>
-                </span>
-              </label>
-              <label className="flex items-start gap-2 text-sm text-[var(--color-text)]">
-                <input
-                  type="checkbox"
                   checked={settings.shapeRecognition}
                   onChange={(e) => update({ shapeRecognition: e.target.checked })}
                   className="mt-1 accent-[var(--color-primary)]"
@@ -360,6 +336,7 @@ export function PenToolbar({
                 </span>
               </label>
               <p className="text-meta">El botón lateral o el extremo borrador del lápiz borran mientras los mantienes.</p>
+              <p className="text-meta">Qué dibuja y qué escribe se elige arriba, junto al estado de guardado (Alt+M).</p>
             </div>
           )}
         </div>

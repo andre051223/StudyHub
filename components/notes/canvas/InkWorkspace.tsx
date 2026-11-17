@@ -11,12 +11,15 @@ import { translateObject } from '@/lib/canvas/transform';
 import { newInkId } from '@/lib/ink/ids';
 import { cn } from '@/lib/utils';
 import { Divider } from '../editor/ribbon';
-import { NotePage, type EditMode, type NotePageHandle } from './NotePage';
+import { NotePage, type NotePageHandle } from './NotePage';
 import { PenToolbar } from './PenToolbar';
 import { PaperMenu } from './PaperMenu';
-import { clampPageZoom, useInkSettings } from './useInkSettings';
+import { clampPageZoom, MAX_PAGE_ZOOM, MIN_PAGE_ZOOM, useInkSettings } from './useInkSettings';
 import { PAGE_WIDTH } from '@/lib/ink/points';
-import { useCanvasPersistence, type SaveStatus } from './useCanvasPersistence';
+import { useCanvasPersistence, type CanvasDoc, type SaveStatus } from './useCanvasPersistence';
+import { InputModeSelector } from './InputModeSelector';
+import { nextInputMode, type InputMode } from '@/lib/ink/input';
+import { createPortal } from 'react-dom';
 import { InsertObjectsGroup, ObjectToolbar } from './objects/ObjectToolbar';
 import { CartesianEditorModal, ChartEditorModal } from './objects/ObjectEditors';
 
@@ -53,6 +56,25 @@ function fitScale(available: number): number {
   return Math.min(1, Math.max(floor, fit));
 }
 
+/** Posición de la hoja dentro del contenido desplazable del contenedor. */
+function sheetOffset(scroller: HTMLElement): { left: number; top: number } {
+  const sheet = scroller.querySelector('[data-ink-sheet]');
+  if (!sheet) return { left: 0, top: 0 };
+  const s = sheet.getBoundingClientRect();
+  const c = scroller.getBoundingClientRect();
+  return { left: s.left - c.left + scroller.scrollLeft, top: s.top - c.top + scroller.scrollTop };
+}
+
+/**
+ * Deja el punto lógico (lx, ly) de la hoja bajo el punto (midX, midY) del
+ * contenedor: `scroll = desplazamiento de la hoja + punto lógico · escala − punto medio`.
+ */
+function applyAnchor(scroller: HTMLElement, scale: number, a: { lx: number; ly: number; midX: number; midY: number }) {
+  const off = sheetOffset(scroller);
+  scroller.scrollLeft = off.left + a.lx * scale - a.midX;
+  scroller.scrollTop = off.top + a.ly * scale - a.midY;
+}
+
 interface Props {
   noteId: string;
   userId: string;
@@ -72,6 +94,10 @@ interface Props {
   onStatusChange: (status: SaveStatus) => void;
   /** Texto de formas y gráficas, para que la búsqueda los encuentre. */
   onObjectsTextChange: (text: string) => void;
+  /** Última capa modificada (lo comparte NoteEditor, que apunta «text»). */
+  lastLayerRef: React.RefObject<'ink' | 'text' | null>;
+  /** Hueco de la barra superior donde va el selector de modo de entrada. */
+  modeSlot?: HTMLElement | null;
 }
 
 /**
@@ -79,10 +105,12 @@ interface Props {
  * «Insertar» y las contextuales «Tabla» y «Forma» / «Gráfica», menú de papel
  * y la página con sus capas. La cinta se puede fijar arriba o abajo.
  *
- * La pestaña elegida es también el modo: en «Dibujar» se dibuja y en las
- * demás se escribe con teclado y se manipulan los objetos. Ctrl+Z / Ctrl+Y
- * deshacen la tinta y los objetos en modo dibujo o con un objeto
- * seleccionado, y el texto (pila propia de Tiptap) en el resto.
+ * La pestaña **no** es el modo: «Dibujar» solo muestra las herramientas de
+ * lápiz e «Inicio» / «Insertar» las de texto. Qué hace cada puntero lo decide
+ * el modo de entrada (`settings.inputMode`, `lib/ink/input.ts`): en «Lápiz y
+ * teclado» el lápiz dibuja y el teclado escribe a la vez. Ctrl+Z / Ctrl+Y
+ * deshacen la última capa modificada (tinta u objetos con su pila propia,
+ * texto con la de Tiptap).
  *
  * Se carga con next/dynamic y `ssr: false`: todo aquí depende del navegador
  * (canvas, Pointer Events, localStorage).
@@ -98,11 +126,26 @@ export default function InkWorkspace({
   children,
   onStatusChange,
   onObjectsTextChange,
+  lastLayerRef,
+  modeSlot,
 }: Props) {
   const supabase = useMemo(() => createClient(), []);
   const { settings, update, pickColor } = useInkSettings();
   const ink = useCanvasPersistence(noteId, userId, initialCanvas);
-  const { status, commit, undo, redo, doc } = ink;
+  const { status, undo, redo, doc } = ink;
+  const inputMode = settings.inputMode;
+
+  // Ctrl+Z en «Lápiz y teclado» deshace lo último hecho: cada cambio de la
+  // tinta o de los objetos apunta aquí la capa «ink» (el texto apunta «text»
+  // desde el onUpdate de Tiptap, en NoteEditor).
+  const inkCommit = ink.commit;
+  const commit = useCallback(
+    (next: CanvasDoc) => {
+      lastLayerRef.current = 'ink';
+      inkCommit(next);
+    },
+    [inkCommit, lastLayerRef]
+  );
   const pageApi = useRef<NotePageHandle>(null);
 
   const [selectedTab, setSelectedTab] = useState<string>(textTabs[0]?.id ?? DRAW_TAB);
@@ -116,7 +159,7 @@ export default function InkWorkspace({
   /** Pestaña a la que se vuelve al deseleccionar el objeto. */
   const [returnTab, setReturnTab] = useState<string>(textTabs[0]?.id ?? DRAW_TAB);
 
-  const selectedObject = selectedTab !== DRAW_TAB ? (doc.objects.find((o) => o.id === selectedObjectId) ?? null) : null;
+  const selectedObject = inputMode !== 'draw' ? (doc.objects.find((o) => o.id === selectedObjectId) ?? null) : null;
   const dataEditorObject = doc.objects.find((o) => o.id === dataEditorId) ?? null;
 
   useEffect(() => onStatusChange(status), [status, onStatusChange]);
@@ -133,22 +176,122 @@ export default function InkWorkspace({
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
-  const scale = settings.pageZoom ?? fit;
+  const committedScale = settings.pageZoom ?? fit;
+  /**
+   * Escala durante el pellizco. Vive aquí y no en los ajustes: cada
+   * `update({ pageZoom })` escribe en localStorage y recalcula la resolución
+   * de los tres <canvas>, así que solo se confirma al soltar.
+   */
+  const [liveScale, setLiveScale] = useState<number | null>(null);
+  const scale = liveScale ?? committedScale;
   const setScale = useCallback((next: number | null) => update({ pageZoom: next === null ? null : clampPageZoom(next) }), [update]);
 
-  // Al cambiar el zoom se conserva el punto central de la vista.
+  const scaleRef = useRef(scale);
+  useEffect(() => {
+    scaleRef.current = scale;
+  });
+
+  /** Punto lógico de la hoja que debe quedar bajo el punto medio de los dedos. */
+  const anchorRef = useRef<{ lx: number; ly: number; midX: number; midY: number } | null>(null);
+  const pinchRef = useRef<{ startDist: number; startScale: number } | null>(null);
+  const liveScaleRef = useRef<number | null>(null);
+
+  // Al cambiar el zoom: con pellizco, el punto bajo los dedos se queda bajo
+  // los dedos; con los botones, se conserva el centro de la vista.
   const previousScale = useRef(scale);
   useLayoutEffect(() => {
     const el = scrollRef.current;
     const prev = previousScale.current;
     previousScale.current = scale;
     if (!el || prev === scale) return;
+    if (anchorRef.current) {
+      applyAnchor(el, scale, anchorRef.current);
+      if (!pinchRef.current) anchorRef.current = null;
+      return;
+    }
     const ratio = scale / prev;
     const cx = el.scrollLeft + el.clientWidth / 2;
     const cy = el.scrollTop + el.clientHeight / 2;
     el.scrollLeft = cx * ratio - el.clientWidth / 2;
     el.scrollTop = cy * ratio - el.clientHeight / 2;
   }, [scale]);
+
+  // ── Pellizco con dos dedos (en todos los modos) ─────────────
+  // Con escuchas táctiles nativas y no pasivas: con `touch-action: pan-x
+  // pan-y` el navegador se queda el desplazamiento y envía `pointercancel` a
+  // los Pointer Events en cuanto los dedos se mueven, mientras que los
+  // `touchmove` siguen llegando y se pueden cancelar. El lápiz (touchType
+  // «stylus») no cuenta como dedo: apoyar la palma mientras se dibuja no
+  // hace zoom.
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const fingers = (e: TouchEvent) =>
+      Array.from(e.touches).filter((t) => (t as Touch & { touchType?: string }).touchType !== 'stylus');
+    const midpoint = (a: Touch, b: Touch) => {
+      const r = el.getBoundingClientRect();
+      return { midX: (a.clientX + b.clientX) / 2 - r.left, midY: (a.clientY + b.clientY) / 2 - r.top };
+    };
+
+    function begin(a: Touch, b: Touch) {
+      const s = scaleRef.current;
+      const { midX, midY } = midpoint(a, b);
+      const off = sheetOffset(el!);
+      pinchRef.current = { startDist: Math.max(1, Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY)), startScale: s };
+      anchorRef.current = { lx: (el!.scrollLeft + midX - off.left) / s, ly: (el!.scrollTop + midY - off.top) / s, midX, midY };
+    }
+
+    function onStart(e: TouchEvent) {
+      const f = fingers(e);
+      if (f.length === 2) begin(f[0], f[1]);
+    }
+
+    function onMove(e: TouchEvent) {
+      const f = fingers(e);
+      if (f.length < 2) return;
+      if (!pinchRef.current) begin(f[0], f[1]);
+      const pinch = pinchRef.current!;
+      const anchor = anchorRef.current!;
+      if (e.cancelable) e.preventDefault();
+      Object.assign(anchor, midpoint(f[0], f[1]));
+      const dist = Math.hypot(f[0].clientX - f[1].clientX, f[0].clientY - f[1].clientY);
+      const next = Math.min(MAX_PAGE_ZOOM, Math.max(MIN_PAGE_ZOOM, pinch.startScale * (dist / pinch.startDist)));
+      if (Math.abs(next - scaleRef.current) < 0.002) {
+        // Sin cambio de escala: solo se desplaza con los dedos.
+        applyAnchor(el!, scaleRef.current, anchor);
+      } else {
+        liveScaleRef.current = next;
+        setLiveScale(next);
+      }
+    }
+
+    function onEnd(e: TouchEvent) {
+      if (!pinchRef.current || fingers(e).length >= 2) return;
+      pinchRef.current = null;
+      const final = liveScaleRef.current;
+      liveScaleRef.current = null;
+      if (final === null) {
+        anchorRef.current = null;
+        return;
+      }
+      const committed = clampPageZoom(final);
+      // Si el redondeo no cambia la escala, el efecto de zoom no correrá.
+      if (committed === final) anchorRef.current = null;
+      update({ pageZoom: committed });
+      setLiveScale(null);
+    }
+
+    el.addEventListener('touchstart', onStart, { passive: false });
+    el.addEventListener('touchmove', onMove, { passive: false });
+    el.addEventListener('touchend', onEnd);
+    el.addEventListener('touchcancel', onEnd);
+    return () => {
+      el.removeEventListener('touchstart', onStart);
+      el.removeEventListener('touchmove', onMove);
+      el.removeEventListener('touchend', onEnd);
+      el.removeEventListener('touchcancel', onEnd);
+    };
+  }, [update]);
 
   function stepZoom(direction: 1 | -1) {
     const next =
@@ -175,9 +318,10 @@ export default function InkWorkspace({
   // la tabla, se deselecciona el objeto): entonces se vuelve a la anterior.
   const fallbackTab = allTextTabs.some((t) => t.id === returnTab) ? returnTab : (textTabs[0]?.id ?? DRAW_TAB);
   const tab = selectedTab === DRAW_TAB || allTextTabs.some((t) => t.id === selectedTab) ? selectedTab : fallbackTab;
-  const mode: EditMode = tab === DRAW_TAB ? 'draw' : 'text';
   const activeTextTab = allTextTabs.find((t) => t.id === tab);
 
+  // La pestaña solo elige qué herramientas se ven: no cambia el modo ni quita
+  // el foco del editor (el teclado sigue escribiendo).
   const switchTab = useCallback((next: string) => {
     setSelectedTab(next);
     if (next !== OBJECT_TAB) setReturnTab(next);
@@ -185,10 +329,37 @@ export default function InkWorkspace({
     if (next === DRAW_TAB) {
       setPlacing(null);
       setSelectedObjectId(null);
-      // Sin esto el editor de texto conserva el foco y Ctrl+Z desharía texto.
-      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     }
   }, []);
+
+  // ── Modo de entrada ─────────────────────────────────────────
+  const changeInputMode = useCallback(
+    (next: InputMode) => {
+      update({ inputMode: next, inputModeManual: true });
+      if (next === 'draw') {
+        // En «Solo dibujo» el teclado no actúa sobre la hoja.
+        if (document.activeElement instanceof HTMLElement && document.activeElement.closest('.ProseMirror')) {
+          document.activeElement.blur();
+        }
+        setPlacing(null);
+        setSelectedObjectId(null);
+      }
+    },
+    [update]
+  );
+
+  // Alt+M alterna los tres modos. Se mira `code` además de `key`: con Alt,
+  // algunos teclados (macOS, AltGr) cambian la letra que informa `key`.
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if (!e.altKey || e.ctrlKey || e.metaKey) return;
+      if (e.code !== 'KeyM' && e.key.toLowerCase() !== 'm') return;
+      e.preventDefault();
+      changeInputMode(nextInputMode(inputMode));
+    }
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [changeInputMode, inputMode]);
 
   /** Al seleccionar un objeto se abre su pestaña de formato, como en OneNote. */
   const selectObject = useCallback(
@@ -261,11 +432,38 @@ export default function InkWorkspace({
   }
 
   // ── Atajos ──────────────────────────────────────────────────
-  // Tinta: en modo dibujo. Objetos: con uno seleccionado (el editor de texto
-  // no tiene el foco). El resto de atajos de texto los gestiona Tiptap.
+  // «Lápiz y teclado»: Ctrl+Z / Ctrl+Y deshacen la última capa modificada. Se
+  // escucha en captura para adelantarse a Tiptap cuando lo último fue tinta
+  // aunque el editor conserve el foco; si fue texto, actúa Tiptap.
+  const { canUndo, canRedo } = ink;
   useEffect(() => {
-    const objectActive = mode === 'text' && selectedObject && !editingTextId;
-    if (mode !== 'draw' && !objectActive && !placing) return;
+    if (inputMode !== 'auto') return;
+    function onKey(e: KeyboardEvent) {
+      if (!(e.ctrlKey || e.metaKey)) return;
+      const key = e.key.toLowerCase();
+      const isUndo = key === 'z' && !e.shiftKey;
+      const isRedo = key === 'y' || (key === 'z' && e.shiftKey);
+      if (!isUndo && !isRedo) return;
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('input, textarea, select, dialog')) return;
+      if (lastLayerRef.current !== 'ink') return;
+      if (isUndo ? !canUndo : !canRedo) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (isUndo) undo();
+      else redo();
+    }
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [inputMode, lastLayerRef, canUndo, canRedo, undo, redo]);
+
+  // Tinta: en «Solo dibujo» o con una selección del lazo. Objetos: con uno
+  // seleccionado (el editor de texto no tiene el foco). El resto de atajos de
+  // texto los gestiona Tiptap.
+  useEffect(() => {
+    const inkKeys = inputMode === 'draw' || (inputMode === 'auto' && activeSelection.size > 0);
+    const objectActive = inputMode !== 'draw' && selectedObject && !editingTextId;
+    if (!inkKeys && !objectActive && !placing) return;
     function onKey(e: KeyboardEvent) {
       const target = e.target as HTMLElement | null;
       if (target?.closest('input, textarea, select, [contenteditable="true"], dialog')) return;
@@ -277,14 +475,14 @@ export default function InkWorkspace({
         if (selectedObject) selectObject(null);
         return;
       }
-      if (mode !== 'draw' && !objectActive) return;
+      if (!inkKeys && !objectActive) return;
       if (mod && key === 'z' && !e.shiftKey) {
         e.preventDefault();
         undo();
       } else if (mod && (key === 'y' || (key === 'z' && e.shiftKey))) {
         e.preventDefault();
         redo();
-      } else if (mode === 'draw' && (e.key === 'Delete' || e.key === 'Backspace') && activeSelection.size > 0) {
+      } else if (inkKeys && (e.key === 'Delete' || e.key === 'Backspace') && activeSelection.size > 0) {
         e.preventDefault();
         deleteSelection();
       } else if (objectActive && selectedObject) {
@@ -311,7 +509,7 @@ export default function InkWorkspace({
     }
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [mode, undo, redo, activeSelection, deleteSelection, selectedObject, editingTextId, placing, deleteObject, duplicateObject, updateObject, selectObject]);
+  }, [inputMode, undo, redo, activeSelection, deleteSelection, selectedObject, editingTextId, placing, deleteObject, duplicateObject, updateObject, selectObject]);
 
   async function changePaper(patch: { paper_type?: PaperType; paper_spacing?: number }) {
     const parsed = updatePaperSchema.safeParse(patch);
@@ -328,9 +526,16 @@ export default function InkWorkspace({
     }
   }
 
+  // La primera vez que aparece un lápiz, si el usuario nunca eligió el modo a
+  // mano, se le cuenta que ya puede dibujar y escribir a la vez.
+  const { inputModeManual, penHintShown } = settings;
   const onPenDetected = useCallback(() => {
-    if (settings.penOnly === null) update({ penOnly: true });
-  }, [settings.penOnly, update]);
+    if (penHintShown) return;
+    update({ penHintShown: true });
+    if (!inputModeManual && inputMode === 'auto') {
+      toast('Modo lápiz y teclado activo: el lápiz dibuja y el teclado escribe.', { id: 'input-mode-hint' });
+    }
+  }, [inputMode, inputModeManual, penHintShown, update]);
 
   const docked = settings.ribbonDock;
   const drawTab = { id: DRAW_TAB, label: 'Dibujar', icon: <PenLine size={15} />, contextual: false };
@@ -434,7 +639,10 @@ export default function InkWorkspace({
   );
 
   return (
-    <div className="flex-1 flex flex-col min-h-0">
+    <div className="flex-1 flex flex-col min-h-0 min-w-0">
+      {/* Selector de modo de entrada, en la barra superior de NoteEditor. */}
+      {modeSlot && createPortal(<InputModeSelector value={inputMode} onChange={changeInputMode} />, modeSlot)}
+
       {/* Cinta: arriba o abajo (order-last) según el ajuste del usuario. */}
       {ribbon}
 
@@ -446,12 +654,20 @@ export default function InkWorkspace({
       )}
 
       {/* Página */}
-      <div className="relative flex-1 min-h-0 flex flex-col">
-      <div ref={scrollRef} data-ink-scroll className="flex-1 overflow-auto overscroll-contain bg-[var(--color-bg)]">
+      {/* min-w-0 en toda la cadena flex: la hoja tiene ancho fijo y, sin él,
+          los contenedores crecen con ella en vez de desbordar el scroll. */}
+      <div className="relative flex-1 min-h-0 min-w-0 flex flex-col">
+      <div
+        ref={scrollRef}
+        data-ink-scroll
+        className="flex-1 min-w-0 w-full overflow-auto overscroll-contain bg-[var(--color-bg)]"
+        // Desplazamiento nativo con el dedo en ambos ejes; el pellizco es el
+        // propio de la hoja, no el zoom del navegador.
+        style={{ touchAction: 'pan-x pan-y' }}
+      >
         <NotePage
           ref={pageApi}
-          mode={mode}
-          onPenInTextMode={() => switchTab(DRAW_TAB)}
+          inputMode={inputMode}
           settings={settings}
           onPenDetected={onPenDetected}
           doc={doc}
@@ -464,14 +680,14 @@ export default function InkWorkspace({
           onSelectionChange={setSelection}
           selectedObjectId={selectedObject?.id ?? null}
           onSelectObject={selectObject}
-          placing={mode === 'text' ? placing : null}
+          placing={inputMode !== 'draw' ? placing : null}
           onPlaced={() => setPlacing(null)}
           shapeStyle={settings.shapeStyle}
           onEditObject={setDataEditorId}
           editingTextId={editingTextId}
           onEditText={setEditingTextId}
           scale={scale}
-          onScaleChange={setScale}
+          renderScale={committedScale}
           titleBlock={header}
         >
           {children}
@@ -512,7 +728,7 @@ export default function InkWorkspace({
 /**
  * Zoom de la hoja, flotando en la esquina inferior derecha: −, porcentaje
  * (alterna entre «ajustar al ancho» y 100 %) y +. Con dos dedos también se
- * hace zoom en modo dibujo.
+ * hace zoom, en cualquier modo, alrededor del punto medio de los dedos.
  */
 function ZoomControls({
   scale,

@@ -45,7 +45,8 @@ export default function RootLayout({
       </head>
       <body className="h-full antialiased">
         {children}
-        <Toaster position="top-right" richColors closeButton />
+        {/* visibleToasts: red de seguridad para que nunca se apilen avisos. */}
+        <Toaster position="top-right" richColors closeButton visibleToasts={3} />
         <ServiceWorkerRegistrar />
       </body>
     </html>

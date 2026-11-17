@@ -12,18 +12,19 @@ import { isEmptyBox, snapLine, straightPoints, strokeBounds, strokeInLasso, tran
 import { eraseArea, eraseWholeStrokes } from '@/lib/ink/eraser';
 import { finalizeStroke } from '@/lib/ink/simplify';
 import { isInkTool, type DrawTool } from '@/lib/ink/tools';
+import { routePointer, type InputMode } from '@/lib/ink/input';
 import { newInkId } from '@/lib/ink/ids';
 import { MARGIN_X, PAPER_PALETTE, paperBackground } from '../paper';
 import { canvasResolution, drawStroke, prepareCanvas } from './render';
 import type { CanvasDoc } from './useCanvasPersistence';
 import type { InkSettings } from './useInkSettings';
 
+/** Si los objetos se manipulan (`text`) o la página solo dibuja (`draw`). */
 export type EditMode = 'text' | 'draw';
 
 interface Props {
-  mode: EditMode;
-  /** Un lápiz tocó la página en modo texto con el cambio automático activo. */
-  onPenInTextMode: () => void;
+  /** Modo de entrada (`lib/ink/input.ts`), independiente de la pestaña de la cinta. */
+  inputMode: InputMode;
   settings: InkSettings;
   onPenDetected: () => void;
   doc: CanvasDoc;
@@ -46,8 +47,12 @@ interface Props {
   onEditText: (id: string | null) => void;
   /** Escala de pantalla (píxeles por unidad lógica); la decide InkWorkspace. */
   scale: number;
-  /** Pellizco con dos dedos: nueva escala absoluta. */
-  onScaleChange: (scale: number) => void;
+  /**
+   * Escala con la que se calcula la resolución de los <canvas>. Durante el
+   * pellizco `scale` cambia en cada movimiento, pero la resolución solo se
+   * recalcula al soltar.
+   */
+  renderScale: number;
   /** Título y fecha, escritos en la esquina superior izquierda del papel. */
   titleBlock: React.ReactNode;
   /** Capa de texto: el editor Tiptap. */
@@ -121,8 +126,7 @@ interface ShapeOffer {
  * solo se repinta el trazo en curso.
  */
 export function NotePage({
-  mode,
-  onPenInTextMode,
+  inputMode,
   settings,
   onPenDetected,
   doc,
@@ -142,7 +146,7 @@ export function NotePage({
   editingTextId,
   onEditText,
   scale,
-  onScaleChange,
+  renderScale,
   titleBlock,
   children,
   ref,
@@ -165,23 +169,45 @@ export function NotePage({
   const holdTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const interaction = useRef<Interaction | null>(null);
-  const touches = useRef(new Map<number, { x: number; y: number }>());
-  const gesture = useRef<{ startDist: number; startZoom: number; lastX: number; lastY: number } | null>(null);
+  /** Dedos apoyados en la página (para distinguir el segundo dedo). */
+  const touches = useRef(new Set<number>());
+  /** `pointerType` del puntero que está dibujando o moviendo la selección; null si ninguno. */
+  const activeInkPointer = useRef<string | null>(null);
   const frame = useRef<number | null>(null);
   const hover = useRef<{ x: number; y: number } | null>(null);
 
   // Lo que leen los manejadores de eventos: siempre el valor actual, nunca el
   // de un closure congelado.
-  const latest = useRef({ doc, settings, mode, pageHeight, selection });
+  const latest = useRef({ doc, settings, inputMode, pageHeight, selection });
   useEffect(() => {
-    latest.current = { doc, settings, mode, pageHeight, selection };
+    latest.current = { doc, settings, inputMode, pageHeight, selection };
     scaleRef.current = scale;
   });
 
   const palette = PAPER_PALETTE[settings.paperColor];
   const strokes = preview?.strokes ?? doc.strokes;
   const objects = preview?.objects ?? doc.objects;
-  const penOnly = settings.penOnly === true;
+  /** Los objetos se manipulan salvo en «Solo dibujo». */
+  const mode: EditMode = inputMode === 'draw' ? 'draw' : 'text';
+
+  // Con `touch-action: pan-x pan-y` (modos auto y texto), Chrome para Android
+  // también desplaza la hoja con el lápiz y corta el trazo con un
+  // `pointercancel`. Mientras el lápiz dibuja se cancelan sus eventos táctiles.
+  // Escuchas nativas y no pasivas: las props de React son pasivas. El
+  // `pointerdown` (que asigna activeInkPointer) llega antes que `touchstart`.
+  useEffect(() => {
+    const el = pageRef.current;
+    if (!el) return;
+    function block(e: TouchEvent) {
+      if (activeInkPointer.current === 'pen' && e.cancelable) e.preventDefault();
+    }
+    el.addEventListener('touchstart', block, { passive: false });
+    el.addEventListener('touchmove', block, { passive: false });
+    return () => {
+      el.removeEventListener('touchstart', block);
+      el.removeEventListener('touchmove', block);
+    };
+  }, []);
 
   useImperativeHandle(
     ref,
@@ -230,7 +256,7 @@ export function NotePage({
   }, [growPageTo]);
 
   // ── Capas estáticas ─────────────────────────────────────────
-  const resolution = canvasResolution(PAGE_WIDTH, pageHeight, scale);
+  const resolution = canvasResolution(PAGE_WIDTH, pageHeight, renderScale);
   useEffect(() => {
     const ink = inkCanvas.current && prepareCanvas(inkCanvas.current, PAGE_WIDTH, pageHeight, resolution);
     const hl = highlightCanvas.current && prepareCanvas(highlightCanvas.current, PAGE_WIDTH, pageHeight, resolution);
@@ -275,7 +301,8 @@ export function NotePage({
     }
 
     const tool = s.tool;
-    if (hover.current && latest.current.mode === 'draw' && (tool === 'eraser-area' || tool === 'eraser-stroke' || act?.kind === 'erase')) {
+    // `hover` solo existe con un puntero que dibuja (ver handlePointerMove).
+    if (hover.current && (tool === 'eraser-area' || tool === 'eraser-stroke' || act?.kind === 'erase')) {
       ctx.save();
       ctx.lineWidth = 1 / scaleRef.current;
       ctx.strokeStyle = 'rgba(100, 116, 139, 0.9)';
@@ -307,37 +334,19 @@ export function NotePage({
     return [x, y, pressure];
   }
 
-  // ── Gestos con el dedo (rechazo de palma) ───────────────────
-  function scrollContainer(): HTMLElement | null {
-    return (outerRef.current?.closest('[data-ink-scroll]') as HTMLElement | null) ?? null;
+  /** El puntero puede dibujar en el modo actual: entonces se pinta el cursor del borrador. */
+  function canHover(pointerType: string) {
+    const m = latest.current.inputMode;
+    return m === 'draw' ? pointerType !== 'touch' : m === 'auto' && pointerType === 'pen';
   }
 
-  function startGesture() {
-    const pts = [...touches.current.values()];
-    if (pts.length === 0) return;
-    const cx = pts.reduce((a, p) => a + p.x, 0) / pts.length;
-    const cy = pts.reduce((a, p) => a + p.y, 0) / pts.length;
-    gesture.current = {
-      startDist: pts.length >= 2 ? Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y) : 0,
-      startZoom: scaleRef.current,
-      lastX: cx,
-      lastY: cy,
-    };
-  }
-
-  function moveGesture() {
-    const g = gesture.current;
-    const pts = [...touches.current.values()];
-    if (!g || pts.length === 0) return;
-    const cx = pts.reduce((a, p) => a + p.x, 0) / pts.length;
-    const cy = pts.reduce((a, p) => a + p.y, 0) / pts.length;
-    scrollContainer()?.scrollBy({ left: g.lastX - cx, top: g.lastY - cy });
-    g.lastX = cx;
-    g.lastY = cy;
-    if (pts.length >= 2 && g.startDist > 0) {
-      const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
-      onScaleChange(g.startZoom * (dist / g.startDist));
-    }
+  /** Se descarta lo que estuviera haciendo el puntero activo (p. ej. al apoyar un segundo dedo). */
+  function cancelInteraction() {
+    interaction.current = null;
+    activeInkPointer.current = null;
+    if (holdTimer.current) clearTimeout(holdTimer.current);
+    setPreview(null);
+    requestLive();
   }
 
   // ── Eventos de puntero ──────────────────────────────────────
@@ -345,6 +354,7 @@ export function NotePage({
     const { doc: d, settings: s } = latest.current;
     const tool = toolOverride ?? s.tool;
     const p = triple(e);
+    activeInkPointer.current = e.pointerType;
     pageRef.current?.setPointerCapture(e.pointerId);
 
     setOffer(null);
@@ -414,72 +424,71 @@ export function NotePage({
     setOffer(null);
   }
 
+  /**
+   * Toda la entrada de la página pasa por aquí, en fase de captura, y
+   * `routePointer` decide qué hace cada puntero según el modo de entrada:
+   *
+   * - `ink` / `eraser`: se dibuja o se borra. `preventDefault()` suprime los
+   *   eventos de ratón de compatibilidad, así el cursor de texto no se mueve,
+   *   el editor no pierde el foco y el teclado virtual sigue abierto; y
+   *   `stopPropagation()` evita que el texto o los objetos lo reciban.
+   * - `text` / `object`: se deja pasar al editor (cursor, selección,
+   *   desplazamiento nativo) o a la capa de objetos.
+   * - `gesture`: segundo dedo. Se cancela lo que hacía el primero; el zoom y
+   *   el desplazamiento los hace el pellizco de InkWorkspace.
+   */
   function handlePointerDownCapture(e: React.PointerEvent) {
+    const { inputMode: m } = latest.current;
     if (e.pointerType === 'pen') onPenDetected();
-    // Sobre un objeto o colocando una forma, el lápiz manipula el objeto: no
-    // pasa a modo dibujo.
-    const onObject = (e.target as Element).closest('[data-canvas-object]');
-    if (latest.current.mode === 'text' && !onObject) {
+    const target = e.target as Element;
+    // Controles propios de la tinta (caja del lazo, «Convertir en forma»):
+    // los manejan sus propios onPointerDown.
+    if (target.closest('[data-ink-ui]')) return;
+
+    const onObject = target.closest('[data-canvas-object]') !== null;
+    if (e.pointerType === 'touch') {
+      // El primer dedo de un gesto nuevo: lo que quedara apuntado es de un
+      // gesto que el navegador canceló sin avisar a la página.
+      if (e.isPrimary) touches.current.clear();
+    }
+    const activeTouches = e.pointerType === 'touch' ? touches.current.size : 0;
+    if (e.pointerType === 'touch') touches.current.add(e.pointerId);
+
+    const route = routePointer({ inputMode: m, pointerType: e.pointerType, buttons: e.buttons, onObject, activeTouches });
+
+    if (route === 'gesture') {
+      const act = interaction.current;
+      if (act && touches.current.has(act.pointerId)) cancelInteraction();
+      return;
+    }
+
+    if (m !== 'draw' && !onObject) {
       // Tocar fuera de los objetos los deselecciona. Si se estaba escribiendo
       // en una forma, primero se confirma su texto (blur síncrono).
       if (editingTextId && document.activeElement instanceof HTMLElement) document.activeElement.blur();
       onSelectObject(null);
     }
-    // Modo texto: un lápiz con el cambio automático activo pasa a dibujo y el
-    // trazo empieza ya, sin mover el cursor del texto.
-    if (latest.current.mode === 'text' && !onObject) {
-      if (e.pointerType === 'pen' && latest.current.settings.autoSwitch) {
-        e.preventDefault();
-        e.stopPropagation();
-        onPenInTextMode();
-        beginInteraction(e);
-      }
-    }
-  }
 
-  function handlePointerDown(e: React.PointerEvent) {
-    if (latest.current.mode !== 'draw' || interaction.current) {
-      // Segundo dedo mientras se dibuja con el dedo: se cancela el trazo y
-      // pasa a ser un gesto de desplazamiento o zoom.
-      if (e.pointerType === 'touch' && interaction.current?.kind === 'ink' && latest.current.mode === 'draw') {
-        interaction.current = null;
-        requestLive();
-        touches.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
-        startGesture();
-      }
-      return;
-    }
-
-    const s = latest.current.settings;
-    if (e.pointerType === 'touch' && (s.penOnly === true || touches.current.size > 0)) {
-      touches.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      pageRef.current?.setPointerCapture(e.pointerId);
-      startGesture();
-      return;
-    }
-    if (e.pointerType === 'touch') touches.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (route !== 'ink' && route !== 'eraser') return;
+    if (interaction.current) return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
-
-    // Botón lateral (2) o extremo borrador (32) del lápiz: borrador temporal.
-    const tempEraser = e.pointerType === 'pen' && (e.buttons & 2 || e.buttons & 32) ? 'eraser-stroke' : undefined;
     e.preventDefault();
-    beginInteraction(e, tempEraser);
+    e.stopPropagation();
+    beginInteraction(e, route === 'eraser' ? 'eraser-stroke' : undefined);
   }
 
   function handlePointerMove(e: React.PointerEvent) {
-    if (touches.current.has(e.pointerId)) {
-      touches.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      if (gesture.current) {
-        moveGesture();
-        return;
-      }
-    }
+    // Con dos o más dedos el gesto es de InkWorkspace.
+    if (touches.current.size >= 2 && touches.current.has(e.pointerId)) return;
 
     const act = interaction.current;
     if (!act) {
-      if (latest.current.mode === 'draw' && e.pointerType !== 'touch') {
+      if (canHover(e.pointerType)) {
         const { x, y } = toLogical(e.clientX, e.clientY);
         hover.current = { x, y };
+        requestLive();
+      } else if (hover.current) {
+        hover.current = null;
         requestLive();
       }
       return;
@@ -531,18 +540,12 @@ export function NotePage({
   }
 
   function handlePointerUp(e: React.PointerEvent) {
-    if (touches.current.has(e.pointerId)) {
-      touches.current.delete(e.pointerId);
-      if (gesture.current) {
-        if (touches.current.size === 0) gesture.current = null;
-        else startGesture();
-        return;
-      }
-    }
+    touches.current.delete(e.pointerId);
 
     const act = interaction.current;
     if (!act || act.pointerId !== e.pointerId) return;
     interaction.current = null;
+    activeInkPointer.current = null;
     const { doc: d, settings: s, pageHeight: h } = latest.current;
     const cancelled = e.type === 'pointercancel';
 
@@ -608,6 +611,7 @@ export function NotePage({
     e.stopPropagation();
     e.preventDefault();
     const [x, y] = triple(e);
+    activeInkPointer.current = e.pointerType;
     pageRef.current?.setPointerCapture(e.pointerId);
     interaction.current = {
       kind: 'move',
@@ -624,6 +628,7 @@ export function NotePage({
     e.preventDefault();
     if (!selectionBox) return;
     const [x, y] = triple(e);
+    activeInkPointer.current = e.pointerType;
     pageRef.current?.setPointerCapture(e.pointerId);
     const originX = selectionBox.minX;
     const originY = selectionBox.minY;
@@ -722,8 +727,11 @@ export function NotePage({
     // (zoom, tablet, pantalla dividida) se desborda solo por la derecha y se
     // puede desplazar en horizontal. Con items-center se salía por la
     // izquierda, fuera del alcance del scroll.
-    <div ref={outerRef} className="w-full flex flex-col items-start py-4 sm:py-6 px-2">
+    // w-max min-w-full: el envoltorio mide lo que mide la hoja (y desborda el
+    // scroll al hacer zoom) o, si la hoja cabe, todo el ancho para centrarla.
+    <div ref={outerRef} className="w-max min-w-full flex flex-col items-start py-4 sm:py-6 px-2">
       <div
+        data-ink-sheet
         className="relative mx-auto shadow-[0_2px_18px_rgba(0,0,0,0.12)] rounded-sm shrink-0"
         style={{ width: PAGE_WIDTH * scale, height: (titleHeight + pageHeight) * scale }}
       >
@@ -751,12 +759,13 @@ export function NotePage({
             width: PAGE_WIDTH,
             height: pageHeight,
             transform: `scale(${scale})`,
-            touchAction: mode === 'draw' ? 'none' : 'auto',
+            // pan-x pan-y: el dedo desplaza en ambos ejes (con inercia) y el
+            // pellizco no hace zoom del navegador; lo hace InkWorkspace.
+            touchAction: mode === 'draw' ? 'none' : 'pan-x pan-y',
             cursor,
             ...paperStyle,
           }}
           onPointerDownCapture={handlePointerDownCapture}
-          onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
           onPointerCancel={handlePointerUp}
@@ -808,9 +817,10 @@ export function NotePage({
             aria-hidden
           />
 
-          {mode === 'draw' && selectionBox && (
+          {inputMode !== 'text' && selectionBox && (
             <>
               <div
+                data-ink-ui
                 role="group"
                 aria-label={`${selection.size} ${selection.size === 1 ? 'elemento seleccionado' : 'elementos seleccionados'}`}
                 className="absolute border-2 border-dashed border-[#67b31f] bg-[rgba(103,179,31,0.06)] cursor-move"
@@ -831,6 +841,7 @@ export function NotePage({
                 />
               </div>
               <div
+                data-ink-ui
                 className="absolute flex items-center gap-1 rounded-lg bg-[var(--color-surface)] border border-[var(--color-gray-border)] shadow-[var(--shadow-card-hover)] p-1 origin-bottom-left"
                 style={{
                   left: selectionBox.minX,
@@ -860,8 +871,10 @@ export function NotePage({
           {offer && <ShapeOfferChip offer={offer} doc={doc} scale={scale} onAccept={acceptOffer} onDismiss={() => setOffer(null)} />}
         </div>
       </div>
-      {penOnly && mode === 'draw' && (
-        <p className="text-meta mt-2 self-center text-center">Solo el lápiz dibuja: usa el dedo para desplazarte y pellizca para hacer zoom.</p>
+      {inputMode === 'draw' && (
+        <p className="hidden pointer-coarse:block text-meta mt-2 self-center text-center">
+          Solo dibujo: el dedo también dibuja. Usa dos dedos para desplazarte y pellizca para hacer zoom.
+        </p>
       )}
     </div>
   );
@@ -887,6 +900,7 @@ function ShapeOfferChip({
   const label = SHAPE_LABELS[offer.shape.kind === 'line' ? 'line' : offer.shape.kind].toLowerCase();
   return (
     <div
+      data-ink-ui
       role="status"
       className="absolute flex items-center gap-1 rounded-full bg-[var(--color-surface)] border border-[var(--color-gray-border)] shadow-[var(--shadow-card-hover)] p-1 origin-top-left"
       style={{ left: b.minX, top: b.maxY + 8 / scale, transform: `scale(${1 / scale})` }}

@@ -1,0 +1,66 @@
+import { describe, expect, it } from 'vitest';
+import { nextInputMode, routePointer, type InputMode } from './input';
+
+const route = (inputMode: InputMode, pointerType: string, extra: Partial<Parameters<typeof routePointer>[0]> = {}) =>
+  routePointer({ inputMode, pointerType, buttons: 1, onObject: false, activeTouches: 0, ...extra });
+
+describe('routePointer: tabla de modos', () => {
+  // auto (Lápiz y teclado)
+  it('auto · lápiz dibuja', () => expect(route('auto', 'pen')).toBe('ink'));
+  it('auto · dedo desplaza y coloca el cursor', () => expect(route('auto', 'touch')).toBe('text'));
+  it('auto · ratón escribe y selecciona', () => expect(route('auto', 'mouse')).toBe('text'));
+
+  // draw (Solo dibujo)
+  it('draw · lápiz dibuja', () => expect(route('draw', 'pen')).toBe('ink'));
+  it('draw · dedo dibuja', () => expect(route('draw', 'touch')).toBe('ink'));
+  it('draw · ratón dibuja', () => expect(route('draw', 'mouse')).toBe('ink'));
+
+  // text (Solo texto)
+  it('text · lápiz coloca el cursor', () => expect(route('text', 'pen')).toBe('text'));
+  it('text · dedo desplaza y coloca el cursor', () => expect(route('text', 'touch')).toBe('text'));
+  it('text · ratón escribe y selecciona', () => expect(route('text', 'mouse')).toBe('text'));
+});
+
+describe('routePointer: reglas previas a la tabla', () => {
+  it('botón lateral del lápiz borra en auto y en draw', () => {
+    expect(route('auto', 'pen', { buttons: 1 | 2 })).toBe('eraser');
+    expect(route('draw', 'pen', { buttons: 1 | 2 })).toBe('eraser');
+  });
+
+  it('extremo borrador del lápiz borra en auto y en draw', () => {
+    expect(route('auto', 'pen', { buttons: 32 })).toBe('eraser');
+    expect(route('draw', 'pen', { buttons: 32 })).toBe('eraser');
+  });
+
+  it('en solo texto el botón lateral no borra', () => {
+    expect(route('text', 'pen', { buttons: 2 })).toBe('text');
+  });
+
+  it('el botón derecho del ratón no es borrador', () => {
+    expect(route('auto', 'mouse', { buttons: 2 })).toBe('text');
+  });
+
+  it('sobre un objeto, el puntero manipula el objeto', () => {
+    expect(route('auto', 'pen', { onObject: true })).toBe('object');
+    expect(route('auto', 'touch', { onObject: true })).toBe('object');
+    expect(route('text', 'mouse', { onObject: true })).toBe('object');
+  });
+
+  it('un segundo dedo es un gesto (zoom y desplazamiento)', () => {
+    expect(route('draw', 'touch', { activeTouches: 1 })).toBe('gesture');
+    expect(route('auto', 'touch', { activeTouches: 1 })).toBe('gesture');
+    expect(route('text', 'touch', { activeTouches: 2 })).toBe('gesture');
+  });
+
+  it('el lápiz no cuenta como segundo dedo', () => {
+    expect(route('auto', 'pen', { activeTouches: 1 })).toBe('ink');
+  });
+});
+
+describe('nextInputMode', () => {
+  it('alterna los tres modos en ciclo', () => {
+    expect(nextInputMode('auto')).toBe('draw');
+    expect(nextInputMode('draw')).toBe('text');
+    expect(nextInputMode('text')).toBe('auto');
+  });
+});
