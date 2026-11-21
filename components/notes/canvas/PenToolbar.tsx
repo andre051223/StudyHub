@@ -335,6 +335,20 @@ export function PenToolbar({
                   <span className="block text-meta">Dibuja una línea, rectángulo, elipse o triángulo y deja el lápiz quieto medio segundo al terminar.</span>
                 </span>
               </label>
+              <label className="flex items-start gap-2 text-sm text-[var(--color-text)]">
+                <input
+                  type="checkbox"
+                  checked={settings.touchDraw}
+                  onChange={(e) => update({ touchDraw: e.target.checked })}
+                  className="mt-1 accent-[var(--color-primary)]"
+                />
+                <span>
+                  Dibujar con el dedo
+                  <span className="block text-meta">
+                    Solo en «Solo dibujo», para tablets sin lápiz. Apagado, el dedo solo desplaza la hoja y nunca dibuja.
+                  </span>
+                </span>
+              </label>
               <p className="text-meta">El botón lateral o el extremo borrador del lápiz borran mientras los mantienes.</p>
               <p className="text-meta">Qué dibuja y qué escribe se elige arriba, junto al estado de guardado (Alt+M).</p>
             </div>

@@ -12,7 +12,9 @@ describe('routePointer: tabla de modos', () => {
 
   // draw (Solo dibujo)
   it('draw · lápiz dibuja', () => expect(route('draw', 'pen')).toBe('ink'));
-  it('draw · dedo dibuja', () => expect(route('draw', 'touch')).toBe('ink'));
+  it('draw · dedo solo desplaza (no dibuja ni abre el teclado)', () => expect(route('draw', 'touch')).toBe('scroll'));
+  it('draw · con «Dibujar con el dedo» el dedo dibuja', () =>
+    expect(route('draw', 'touch', { touchDraws: true })).toBe('ink'));
   it('draw · ratón dibuja', () => expect(route('draw', 'mouse')).toBe('ink'));
 
   // text (Solo texto)
@@ -50,6 +52,22 @@ describe('routePointer: reglas previas a la tabla', () => {
     expect(route('draw', 'touch', { activeTouches: 1 })).toBe('gesture');
     expect(route('auto', 'touch', { activeTouches: 1 })).toBe('gesture');
     expect(route('text', 'touch', { activeTouches: 2 })).toBe('gesture');
+  });
+
+  it('al colocar una forma, cualquier puntero la dibuja en todos los modos', () => {
+    expect(route('auto', 'pen', { placing: true })).toBe('object');
+    expect(route('draw', 'pen', { placing: true })).toBe('object');
+    expect(route('draw', 'touch', { placing: true })).toBe('object');
+    expect(route('text', 'mouse', { placing: true })).toBe('object');
+  });
+
+  it('al colocar una forma, el botón lateral del S Pen no borra', () => {
+    expect(route('draw', 'pen', { placing: true, buttons: 1 | 2 })).toBe('object');
+    expect(route('auto', 'pen', { placing: true, buttons: 32 })).toBe('object');
+  });
+
+  it('al colocar una forma, un segundo dedo sigue siendo gesto', () => {
+    expect(route('draw', 'touch', { placing: true, activeTouches: 1 })).toBe('gesture');
   });
 
   it('el lápiz no cuenta como segundo dedo', () => {

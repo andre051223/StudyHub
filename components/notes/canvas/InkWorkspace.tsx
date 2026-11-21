@@ -47,6 +47,8 @@ const ZOOM_STEPS = [0.5, 0.67, 0.75, 0.9, 1, 1.25, 1.5, 1.75, 2, 2.5, 3];
  */
 const TABLET_WIDTH = 480;
 const MIN_TABLET_FIT = 0.75;
+/** Cuánto deben abrirse o cerrarse dos dedos (px) para que el gesto sea zoom y no desplazamiento. */
+const PINCH_DEAD_ZONE_PX = 40;
 /** Relleno horizontal de NotePage (px-2) más un margen. */
 const PAGE_GUTTER = 24;
 
@@ -193,7 +195,7 @@ export default function InkWorkspace({
 
   /** Punto lógico de la hoja que debe quedar bajo el punto medio de los dedos. */
   const anchorRef = useRef<{ lx: number; ly: number; midX: number; midY: number } | null>(null);
-  const pinchRef = useRef<{ startDist: number; startScale: number } | null>(null);
+  const pinchRef = useRef<{ startDist: number; startScale: number; zooming: boolean } | null>(null);
   const liveScaleRef = useRef<number | null>(null);
 
   // Al cambiar el zoom: con pellizco, el punto bajo los dedos se queda bajo
@@ -237,7 +239,7 @@ export default function InkWorkspace({
       const s = scaleRef.current;
       const { midX, midY } = midpoint(a, b);
       const off = sheetOffset(el!);
-      pinchRef.current = { startDist: Math.max(1, Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY)), startScale: s };
+      pinchRef.current = { startDist: Math.max(1, Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY)), startScale: s, zooming: false };
       anchorRef.current = { lx: (el!.scrollLeft + midX - off.left) / s, ly: (el!.scrollTop + midY - off.top) / s, midX, midY };
     }
 
@@ -255,6 +257,18 @@ export default function InkWorkspace({
       if (e.cancelable) e.preventDefault();
       Object.assign(anchor, midpoint(f[0], f[1]));
       const dist = Math.hypot(f[0].clientX - f[1].clientX, f[0].clientY - f[1].clientY);
+      // Zona muerta: al desplazar con dos dedos la distancia entre ellos
+      // varía un poco y antes eso ya hacía zoom. Solo se entra en zoom si los
+      // dedos se abren o se cierran de verdad; desde ahí se mide sin salto.
+      if (!pinch.zooming) {
+        if (Math.abs(dist - pinch.startDist) < PINCH_DEAD_ZONE_PX) {
+          applyAnchor(el!, scaleRef.current, anchor);
+          return;
+        }
+        pinch.zooming = true;
+        pinch.startDist = dist;
+        pinch.startScale = scaleRef.current;
+      }
       const next = Math.min(MAX_PAGE_ZOOM, Math.max(MIN_PAGE_ZOOM, pinch.startScale * (dist / pinch.startDist)));
       if (Math.abs(next - scaleRef.current) < 0.002) {
         // Sin cambio de escala: solo se desplaza con los dedos.
@@ -341,7 +355,6 @@ export default function InkWorkspace({
         if (document.activeElement instanceof HTMLElement && document.activeElement.closest('.ProseMirror')) {
           document.activeElement.blur();
         }
-        setPlacing(null);
         setSelectedObjectId(null);
       }
     },
@@ -680,7 +693,7 @@ export default function InkWorkspace({
           onSelectionChange={setSelection}
           selectedObjectId={selectedObject?.id ?? null}
           onSelectObject={selectObject}
-          placing={inputMode !== 'draw' ? placing : null}
+          placing={placing}
           onPlaced={() => setPlacing(null)}
           shapeStyle={settings.shapeStyle}
           onEditObject={setDataEditorId}

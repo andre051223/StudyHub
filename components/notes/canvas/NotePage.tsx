@@ -356,6 +356,7 @@ export function NotePage({
     const p = triple(e);
     activeInkPointer.current = e.pointerType;
     pageRef.current?.setPointerCapture(e.pointerId);
+    hideKeyboardWhileDrawing(latest.current.inputMode);
 
     setOffer(null);
     if (tool === 'lasso') {
@@ -454,7 +455,15 @@ export function NotePage({
     const activeTouches = e.pointerType === 'touch' ? touches.current.size : 0;
     if (e.pointerType === 'touch') touches.current.add(e.pointerId);
 
-    const route = routePointer({ inputMode: m, pointerType: e.pointerType, buttons: e.buttons, onObject, activeTouches });
+    const route = routePointer({
+      inputMode: m,
+      pointerType: e.pointerType,
+      buttons: e.buttons,
+      onObject,
+      activeTouches,
+      placing: placing !== null,
+      touchDraws: latest.current.settings.touchDraw,
+    });
 
     if (route === 'gesture') {
       const act = interaction.current;
@@ -761,7 +770,10 @@ export function NotePage({
             transform: `scale(${scale})`,
             // pan-x pan-y: el dedo desplaza en ambos ejes (con inercia) y el
             // pellizco no hace zoom del navegador; lo hace InkWorkspace.
-            touchAction: mode === 'draw' ? 'none' : 'pan-x pan-y',
+            // En «Solo dibujo» el dedo también desplaza, salvo con «Dibujar
+            // con el dedo»; el lápiz no desplaza porque NotePage cancela sus
+            // eventos táctiles mientras dibuja.
+            touchAction: mode === 'draw' && settings.touchDraw ? 'none' : 'pan-x pan-y',
             cursor,
             ...paperStyle,
           }}
@@ -873,7 +885,9 @@ export function NotePage({
       </div>
       {inputMode === 'draw' && (
         <p className="hidden pointer-coarse:block text-meta mt-2 self-center text-center">
-          Solo dibujo: el dedo también dibuja. Usa dos dedos para desplazarte y pellizca para hacer zoom.
+          {settings.touchDraw
+            ? 'Solo dibujo: el dedo también dibuja. Usa dos dedos para desplazarte y pellizca para hacer zoom.'
+            : 'Solo dibujo: el lápiz dibuja y el dedo desplaza la hoja. Pellizca con dos dedos para hacer zoom.'}
         </p>
       )}
     </div>
@@ -924,6 +938,20 @@ function ShapeOfferChip({
       </button>
     </div>
   );
+}
+
+/**
+ * Al empezar a dibujar se cierra el teclado en pantalla: en «Solo dibujo»
+ * siempre (el teclado no actúa sobre la hoja) y en «Lápiz y teclado» solo si
+ * el teclado virtual está abierto (la vista visible encoge). Con un teclado
+ * físico el editor conserva el foco y se sigue escribiendo mientras se dibuja.
+ */
+function hideKeyboardWhileDrawing(mode: InputMode) {
+  const el = document.activeElement;
+  if (!(el instanceof HTMLElement) || !el.isContentEditable) return;
+  const vv = window.visualViewport;
+  const virtualKeyboard = vv !== null && window.innerHeight - vv.height > 120;
+  if (mode === 'draw' || virtualKeyboard) el.blur();
 }
 
 /** Trazo con la herramienta y los ajustes actuales. */

@@ -1,21 +1,27 @@
 /**
  * Modo de entrada de una página, independiente de la pestaña de la cinta.
  *
- * | Modo   | Lápiz          | Dedo                          | Ratón              |
- * |--------|----------------|-------------------------------|--------------------|
- * | auto   | dibuja         | desplaza, zoom, cursor        | escribe/selecciona |
- * | draw   | dibuja         | dibuja (dos dedos: gesto)     | dibuja             |
- * | text   | cursor/selecc. | desplaza, cursor              | escribe/selecciona |
+ * | Modo   | Lápiz          | Dedo (1)                       | Ratón              |
+ * |--------|----------------|--------------------------------|--------------------|
+ * | auto   | dibuja         | desplaza; un toque: cursor     | escribe/selecciona |
+ * | draw   | dibuja         | solo desplaza (sin teclado)¹   | dibuja             |
+ * | text   | cursor/selecc. | desplaza; un toque: cursor     | escribe/selecciona |
  *
- * En «auto» el lápiz dibuja y el teclado sigue escribiendo donde estaba el
- * cursor, sin cambiar de pestaña ni perder el foco.
+ * ¹ Salvo con «Dibujar con el dedo» activado (para tablets sin lápiz).
+ *
+ * Con dos dedos, en cualquier modo, se desplaza y se pellizca para el zoom.
+ * Mientras se coloca una forma («Insertar › Formas»), cualquier puntero la
+ * dibuja, también en «Solo dibujo».
  */
 export type InputMode = 'auto' | 'draw' | 'text';
 
 export const INPUT_MODES: readonly InputMode[] = ['auto', 'draw', 'text'];
 
-/** Qué hace un `pointerdown` sobre la página. */
-export type PointerRoute = 'ink' | 'eraser' | 'text' | 'gesture' | 'object';
+/**
+ * Qué hace un `pointerdown` sobre la página. `scroll`: nada propio de la
+ * página; el navegador desplaza (no se coloca el cursor ni sale el teclado).
+ */
+export type PointerRoute = 'ink' | 'eraser' | 'text' | 'gesture' | 'object' | 'scroll';
 
 /** Botón lateral del lápiz (`buttons & 2`) y extremo borrador (`buttons & 32`). */
 const PEN_BARREL = 2;
@@ -40,16 +46,23 @@ export function routePointer(args: {
   onObject: boolean;
   /** Dedos ya apoyados antes de este. */
   activeTouches: number;
+  /** Se está colocando una forma nueva. */
+  placing?: boolean;
+  /** «Dibujar con el dedo»: en «Solo dibujo» el dedo también dibuja. */
+  touchDraws?: boolean;
 }): PointerRoute {
-  const { inputMode, pointerType, buttons, onObject, activeTouches } = args;
+  const { inputMode, pointerType, buttons, onObject, activeTouches, placing = false, touchDraws = false } = args;
 
+  if (pointerType === 'touch' && activeTouches > 0) return 'gesture';
+  // Colocar una forma va antes que el borrador del lápiz: al apoyar el S Pen
+  // es fácil rozar el botón lateral, y la forma no debe convertirse en borrado.
+  if (placing) return 'object';
   if (pointerType === 'pen' && inputMode !== 'text' && (buttons & PEN_BARREL || buttons & PEN_ERASER)) return 'eraser';
   if (onObject) return 'object';
-  if (pointerType === 'touch' && activeTouches > 0) return 'gesture';
 
   switch (inputMode) {
     case 'draw':
-      return 'ink';
+      return pointerType === 'touch' && !touchDraws ? 'scroll' : 'ink';
     case 'auto':
       return pointerType === 'pen' ? 'ink' : 'text';
     case 'text':

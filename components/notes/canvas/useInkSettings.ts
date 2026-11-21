@@ -30,6 +30,11 @@ export interface InkSettings {
   inputMode: InputMode;
   /** El usuario eligió el modo a mano (no se le vuelve a sugerir). */
   inputModeManual: boolean;
+  /**
+   * «Dibujar con el dedo»: en «Solo dibujo» el dedo también dibuja. Apagado
+   * por defecto: con lápiz, el dedo solo desplaza la hoja (rechazo de palma).
+   */
+  touchDraw: boolean;
   /** Ya se mostró el aviso del modo lápiz y teclado al detectar un lápiz. */
   penHintShown: boolean;
   ruler: boolean;
@@ -82,6 +87,7 @@ function defaults(): InkSettings {
     ],
     inputMode: 'auto',
     inputModeManual: false,
+    touchDraw: false,
     penHintShown: false,
     ruler: false,
     paperColor: 'white',
@@ -135,6 +141,7 @@ function load(): InkSettings {
         : base.favorites,
     inputMode,
     inputModeManual: s.inputModeManual === true && isInputMode(s.inputMode),
+    touchDraw: s.touchDraw === true,
     penHintShown: s.penHintShown === true,
     ruler: false, // La regla no se recuerda: arrancar con ella activa desconcierta.
     paperColor: s.paperColor === 'cream' || s.paperColor === 'dark' ? s.paperColor : 'white',

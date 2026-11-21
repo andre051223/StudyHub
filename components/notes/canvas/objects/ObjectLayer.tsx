@@ -370,7 +370,8 @@ export function ObjectLayer({
       )}
 
       {/* Colocación de una forma nueva: arrastrar para dibujarla. */}
-      {placing && mode === 'text' && (
+      {/* En todos los modos: también en «Solo dibujo» el lápiz coloca la forma. */}
+      {placing && (
         <div
           className="absolute inset-0"
           style={{ pointerEvents: 'auto', cursor: 'crosshair', touchAction: 'none' }}

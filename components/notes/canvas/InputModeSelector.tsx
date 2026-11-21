@@ -16,13 +16,18 @@ const OPTIONS: Record<InputMode, { label: string; hint: string; icons: React.Rea
       </>
     ),
   },
-  draw: { label: 'Solo dibujo', hint: 'Lápiz, dedo y ratón dibujan', icons: <PenLine size={15} aria-hidden /> },
+  draw: {
+    label: 'Solo dibujo',
+    hint: 'El lápiz y el ratón dibujan; el dedo solo desplaza y no abre el teclado',
+    icons: <PenLine size={15} aria-hidden />,
+  },
   text: { label: 'Solo texto', hint: 'Nada dibuja: lápiz, dedo y ratón colocan el cursor', icons: <Type size={15} aria-hidden /> },
 };
 
 /**
  * Control segmentado del modo de entrada de la página (Alt+M lo alterna).
- * Con menos de 640 px solo se ven los iconos; el nombre va en `aria-label`.
+ * Desde 1280 px se ven los tres nombres; entre 768 y 1280 px solo el del modo
+ * activo y, por debajo, solo iconos. El nombre siempre va en `aria-label`.
  */
 export function InputModeSelector({ value, onChange }: { value: InputMode; onChange: (mode: InputMode) => void }) {
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
@@ -69,7 +74,9 @@ export function InputModeSelector({ value, onChange }: { value: InputMode; onCha
             )}
           >
             {o.icons}
-            <span className="hidden sm:inline">{o.label}</span>
+            {/* Con pantalla ancha se ven los tres nombres; en tablet vertical
+                solo el del modo activo, para que se sepa cuál es sin amontonar. */}
+            <span className={checked ? 'hidden md:inline' : 'hidden xl:inline'}>{o.label}</span>
           </button>
         );
       })}

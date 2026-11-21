@@ -20,6 +20,9 @@ import {
   PanelLeftClose,
   Maximize2,
   Minimize2,
+  CloudOff,
+  Loader2,
+  CircleDot,
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 import { useConfirm } from '@/components/shared/ConfirmProvider';
@@ -73,6 +76,13 @@ interface Props {
   /** Tinta y objetos de la página; null si aún no se ha dibujado nada. */
   initialCanvas: NoteCanvas | null;
 }
+
+const STATUS_LABELS: Record<SaveStatus, string> = {
+  saved: 'Guardado',
+  saving: 'Guardando…',
+  unsaved: 'Sin guardar',
+  offline: 'Sin conexión · se guardará al reconectar',
+};
 
 const PANEL_KEY = 'studyhub_notes_panel';
 
@@ -384,10 +394,13 @@ export function NoteEditor({ note, notebook, section, siblings, moveTargets, use
       }
     >
       {/* Top bar */}
-      <div className={`flex items-center gap-2 sm:gap-3 px-3 sm:px-6 border-b border-[var(--color-gray-border)] ${focusMode ? 'py-1.5' : 'py-3'}`}>
+      {/* En tablet vertical (< 1024 px) se ocultan las migas de pan y los
+          textos del estado y del modo quedan en iconos: antes los botones de
+          la derecha se amontonaban. Todos los botones miden 44 px al tacto. */}
+      <div className={`flex items-center gap-1.5 sm:gap-2 lg:gap-3 px-2 sm:px-4 lg:px-6 border-b border-[var(--color-gray-border)] min-w-0 ${focusMode ? 'py-1.5' : 'py-2 lg:py-3'}`}>
         <button
           onClick={() => router.push(sectionHref)}
-          className="p-2 rounded-lg hover:bg-[var(--color-gray-light)] text-[var(--color-text-soft)] transition-colors"
+          className="shrink-0 inline-flex items-center justify-center p-2 pointer-coarse:w-11 pointer-coarse:h-11 rounded-lg hover:bg-[var(--color-gray-light)] text-[var(--color-text-soft)] transition-colors"
           aria-label={`Volver a ${notebook.name}`}
         >
           <ArrowLeft size={18} />
@@ -400,14 +413,14 @@ export function NoteEditor({ note, notebook, section, siblings, moveTargets, use
           }
           aria-label="Mostrar u ocultar las páginas de la sección"
           title="Páginas de la sección"
-          className="p-2 rounded-lg hover:bg-[var(--color-gray-light)] text-[var(--color-text-soft)] transition-colors"
+          className="shrink-0 inline-flex items-center justify-center p-2 pointer-coarse:w-11 pointer-coarse:h-11 rounded-lg hover:bg-[var(--color-gray-light)] text-[var(--color-text-soft)] transition-colors"
         >
           <span className="hidden lg:inline">{panelOpen ? <PanelLeftClose size={18} /> : <PanelLeft size={18} />}</span>
           <span className="lg:hidden"><PanelLeft size={18} /></span>
         </button>
 
         {/* Migas de pan: Cuaderno › Sección › Página */}
-        <nav aria-label="Ruta" className="min-w-0 hidden sm:block">
+        <nav aria-label="Ruta" className="min-w-0 hidden lg:block">
           <ol className="flex items-center gap-1 text-sm min-w-0">
             <li className="flex items-center gap-1.5 min-w-0">
               <span className="w-2.5 h-2.5 rounded-sm shrink-0" style={{ backgroundColor: notebook.color }} aria-hidden />
@@ -448,7 +461,7 @@ export function NoteEditor({ note, notebook, section, siblings, moveTargets, use
           value=""
           disabled={moving}
           onChange={(e) => handleMove(e.target.value)}
-          className="text-sm border border-[var(--color-gray-border)] bg-[var(--color-surface)] rounded-lg px-2 py-1.5 text-[var(--color-text-soft)] focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)] max-w-36"
+          className="min-w-0 shrink text-sm border border-[var(--color-gray-border)] bg-[var(--color-surface)] rounded-lg px-2 py-1.5 pointer-coarse:h-11 text-[var(--color-text-soft)] focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)] w-28 lg:w-auto lg:max-w-36"
         >
           <option value="">Mover a…</option>
           {Array.from(new Map(moveTargets.map((t) => [t.notebookId, t.notebookName]))).map(([nbId, nbName]) => (
@@ -469,26 +482,30 @@ export function NoteEditor({ note, notebook, section, siblings, moveTargets, use
             pulsar. Un estado en reposo se comunica bajando el tono. */}
         {/* Selector «Lápiz y teclado / Solo dibujo / Solo texto» (lo pinta
             InkWorkspace, que es quien tiene los ajustes de la tinta). */}
-        <div ref={setModeSlot} className="ml-auto flex items-center" />
+        <div ref={setModeSlot} className="ml-auto flex items-center shrink-0" />
 
         <span
-          className={`text-xs flex items-center gap-1.5 ${
+          className={`shrink-0 text-xs flex items-center gap-1.5 ${
             shownStatus === 'unsaved' || shownStatus === 'offline'
               ? 'text-amber-600 dark:text-amber-400'
               : 'text-[var(--color-gray-mid)]'
           }`}
           role="status"
           aria-live="polite"
+          title={STATUS_LABELS[shownStatus]}
         >
-          {shownStatus === 'saved' && <><Check size={12} /> Guardado</>}
-          {shownStatus === 'saving' && 'Guardando…'}
-          {shownStatus === 'unsaved' && 'Sin guardar'}
-          {shownStatus === 'offline' && 'Sin conexión · se guardará al reconectar'}
+          {shownStatus === 'saved' && <Check size={14} aria-hidden />}
+          {shownStatus === 'saving' && <Loader2 size={14} className="animate-spin" aria-hidden />}
+          {shownStatus === 'unsaved' && <CircleDot size={14} aria-hidden />}
+          {shownStatus === 'offline' && <CloudOff size={14} aria-hidden />}
+          {/* El texto solo cabe con pantalla ancha; en tablet queda el icono
+              (y el texto sigue disponible para lectores de pantalla). */}
+          <span className="sr-only xl:not-sr-only">{STATUS_LABELS[shownStatus]}</span>
         </span>
 
         <button
           onClick={handleDelete}
-          className="p-2 rounded-lg hover:bg-red-50 dark:hover:bg-red-500/15 text-[var(--color-gray-mid)] hover:text-red-500 transition-colors"
+          className="shrink-0 inline-flex items-center justify-center p-2 pointer-coarse:w-11 pointer-coarse:h-11 rounded-lg hover:bg-red-50 dark:hover:bg-red-500/15 text-[var(--color-gray-mid)] hover:text-red-500 transition-colors"
           aria-label="Eliminar página"
         >
           <Trash2 size={16} />
@@ -500,7 +517,7 @@ export function NoteEditor({ note, notebook, section, siblings, moveTargets, use
           aria-pressed={focusMode}
           aria-label={focusMode ? 'Salir del modo enfoque' : 'Ampliar el área de trabajo'}
           title={focusMode ? 'Salir del modo enfoque' : 'Ampliar el área de trabajo'}
-          className="p-2 rounded-lg hover:bg-[var(--color-gray-light)] text-[var(--color-text-soft)] transition-colors"
+          className="shrink-0 inline-flex items-center justify-center p-2 pointer-coarse:w-11 pointer-coarse:h-11 rounded-lg hover:bg-[var(--color-gray-light)] text-[var(--color-text-soft)] transition-colors"
         >
           {focusMode ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
         </button>
