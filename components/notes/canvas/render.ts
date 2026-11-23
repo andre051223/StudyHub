@@ -10,8 +10,28 @@ import { freehandOptions } from '@/lib/ink/tools';
  * grosor usen exactamente el mismo render.
  */
 
+/**
+ * Contornos ya calculados de los trazos terminados. Los trazos son inmutables
+ * (mover, escalar o borrar crea trazos nuevos), así que el objeto sirve de
+ * clave. Sin esta caché cada trazo nuevo recalculaba con perfect-freehand el
+ * contorno de todos los anteriores, y en una página larga el hilo principal
+ * se quedaba ocupado justo cuando llegaba el siguiente toque del lápiz.
+ */
+const pathCache = new WeakMap<InkStroke, Path2D | null>();
+
 /** Contorno del trazo como Path2D, con curvas cuadráticas entre puntos. */
 export function strokePath(stroke: InkStroke, last = true): Path2D | null {
+  // Solo se guardan los trazos terminados: el trazo en curso cambia en cada fotograma.
+  if (last) {
+    const cached = pathCache.get(stroke);
+    if (cached !== undefined) return cached;
+  }
+  const path = buildStrokePath(stroke, last);
+  if (last) pathCache.set(stroke, path);
+  return path;
+}
+
+function buildStrokePath(stroke: InkStroke, last: boolean): Path2D | null {
   const triples = toTriples(stroke.points);
   if (triples.length === 0) return null;
 
@@ -84,13 +104,15 @@ export function drawStroke(ctx: CanvasRenderingContext2D, stroke: InkStroke, las
 
 /**
  * Prepara un canvas para dibujar en coordenadas lógicas: ajusta su resolución
- * interna a `resolution` píxeles por unidad lógica y limpia.
+ * interna a `resolution` píxeles por unidad lógica y limpia (salvo con
+ * `clear = false`: quien llama limpia solo la zona que ensució).
  */
 export function prepareCanvas(
   canvas: HTMLCanvasElement,
   width: number,
   height: number,
-  resolution: number
+  resolution: number,
+  clear = true
 ): CanvasRenderingContext2D | null {
   const w = Math.max(1, Math.round(width * resolution));
   const h = Math.max(1, Math.round(height * resolution));
@@ -99,7 +121,7 @@ export function prepareCanvas(
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
   ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.clearRect(0, 0, w, h);
+  if (clear) ctx.clearRect(0, 0, w, h);
   ctx.setTransform(resolution, 0, 0, resolution, 0, 0);
   return ctx;
 }

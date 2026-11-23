@@ -115,7 +115,11 @@ export function ObjectLayer({
   function capture(e: React.PointerEvent) {
     e.stopPropagation();
     e.preventDefault();
-    (e.currentTarget as Element).setPointerCapture(e.pointerId);
+    try {
+      (e.currentTarget as Element).setPointerCapture(e.pointerId);
+    } catch {
+      // El puntero ya se levantó (evento atrasado): el arrastre termina en su pointerup.
+    }
     // El cursor del texto no debe quedarse parpadeando ni recibir Supr.
     if (document.activeElement instanceof HTMLElement && document.activeElement.isContentEditable) document.activeElement.blur();
   }
@@ -275,6 +279,10 @@ export function ObjectLayer({
       {/* Controladores del objeto seleccionado */}
       {interactive && selected && !editingTextId && (
         <div
+          // Los controladores sobresalen del objeto: sin esta marca NotePage
+          // los tomaba por papel y el lápiz dibujaba en vez de girar o
+          // redimensionar.
+          data-canvas-object={selected.id}
           className="absolute"
           style={{
             left: selected.x,

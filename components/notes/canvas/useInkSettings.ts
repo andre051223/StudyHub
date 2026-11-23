@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { InkTool, LineStyle } from '@/lib/types';
 import { LINE_STYLES } from '@/lib/canvas/objects';
-import { MAX_SIZE, MIN_SIZE, TOOL_DEFAULTS, type DrawTool, INK_TOOLS } from '@/lib/ink/tools';
+import { isDrawTool, MAX_SIZE, MIN_SIZE, TOOL_DEFAULTS, type DrawTool, INK_TOOLS } from '@/lib/ink/tools';
 import { isInputMode, type InputMode } from '@/lib/ink/input';
 import type { PaperColor } from '../paper';
 
@@ -122,7 +122,10 @@ function load(): InkSettings {
     typeof n === 'number' && Number.isFinite(n) ? Math.min(MAX_SIZE, Math.max(MIN_SIZE, n)) : fallback;
   return {
     ...base,
-    tool: typeof s.tool === 'string' ? (s.tool as DrawTool) : base.tool,
+    // Una herramienta desconocida dejaba el lápiz sin dibujar y, además,
+    // bloqueaba el desplazamiento con el dedo (NotePage marcaba el lápiz como
+    // activo sin abrir ninguna interacción que lo cerrara).
+    tool: isDrawTool(s.tool) ? s.tool : base.tool,
     color: typeof s.color === 'string' && HEX.test(s.color) ? s.color : base.color,
     sizes: Object.fromEntries(INK_TOOLS.map((t) => [t, clampSize(s.sizes?.[t], base.sizes[t])])) as Record<InkTool, number>,
     opacities: Object.fromEntries(

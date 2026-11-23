@@ -12,6 +12,10 @@
  * Con dos dedos, en cualquier modo, se desplaza y se pellizca para el zoom.
  * Mientras se coloca una forma («Insertar › Formas»), cualquier puntero la
  * dibuja, también en «Solo dibujo».
+ *
+ * Sobre una forma o una gráfica, en «Lápiz y teclado» el lápiz escribe encima
+ * (anotar una gráfica es lo normal); solo manipula el objeto si ya está
+ * seleccionado. Dedo y ratón lo seleccionan y lo mueven.
  */
 export type InputMode = 'auto' | 'draw' | 'text';
 
@@ -22,6 +26,17 @@ export const INPUT_MODES: readonly InputMode[] = ['auto', 'draw', 'text'];
  * página; el navegador desplaza (no se coloca el cursor ni sale el teclado).
  */
 export type PointerRoute = 'ink' | 'eraser' | 'text' | 'gesture' | 'object' | 'scroll';
+
+/**
+ * `touch-action` de la hoja. Mientras el lápiz puede dibujar, `none`: el
+ * navegador no desplaza con ningún puntero (tampoco con el lápiz, aunque sus
+ * eventos táctiles lleguen como no cancelables) y al dedo lo desplaza la
+ * propia página (`lib/ink/pan.ts`). En «Solo texto» nada dibuja y el
+ * desplazamiento es el nativo.
+ */
+export function pageTouchAction(mode: InputMode): 'none' | 'pan-x pan-y' {
+  return mode === 'text' ? 'pan-x pan-y' : 'none';
+}
 
 /** Botón lateral del lápiz (`buttons & 2`) y extremo borrador (`buttons & 32`). */
 const PEN_BARREL = 2;
@@ -44,6 +59,8 @@ export function routePointer(args: {
   buttons: number;
   /** El destino está dentro de [data-canvas-object]. */
   onObject: boolean;
+  /** Ese objeto es el seleccionado (o es uno de sus controladores). */
+  objectSelected?: boolean;
   /** Dedos ya apoyados antes de este. */
   activeTouches: number;
   /** Se está colocando una forma nueva. */
@@ -51,14 +68,14 @@ export function routePointer(args: {
   /** «Dibujar con el dedo»: en «Solo dibujo» el dedo también dibuja. */
   touchDraws?: boolean;
 }): PointerRoute {
-  const { inputMode, pointerType, buttons, onObject, activeTouches, placing = false, touchDraws = false } = args;
+  const { inputMode, pointerType, buttons, onObject, objectSelected = false, activeTouches, placing = false, touchDraws = false } = args;
 
   if (pointerType === 'touch' && activeTouches > 0) return 'gesture';
   // Colocar una forma va antes que el borrador del lápiz: al apoyar el S Pen
   // es fácil rozar el botón lateral, y la forma no debe convertirse en borrado.
   if (placing) return 'object';
   if (pointerType === 'pen' && inputMode !== 'text' && (buttons & PEN_BARREL || buttons & PEN_ERASER)) return 'eraser';
-  if (onObject) return 'object';
+  if (onObject && (pointerType !== 'pen' || inputMode === 'text' || objectSelected)) return 'object';
 
   switch (inputMode) {
     case 'draw':

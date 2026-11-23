@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { nextInputMode, routePointer, type InputMode } from './input';
+import { nextInputMode, pageTouchAction, routePointer, type InputMode } from './input';
 
 const route = (inputMode: InputMode, pointerType: string, extra: Partial<Parameters<typeof routePointer>[0]> = {}) =>
   routePointer({ inputMode, pointerType, buttons: 1, onObject: false, activeTouches: 0, ...extra });
@@ -42,10 +42,22 @@ describe('routePointer: reglas previas a la tabla', () => {
     expect(route('auto', 'mouse', { buttons: 2 })).toBe('text');
   });
 
-  it('sobre un objeto, el puntero manipula el objeto', () => {
-    expect(route('auto', 'pen', { onObject: true })).toBe('object');
+  it('sobre un objeto, dedo y ratón manipulan el objeto', () => {
     expect(route('auto', 'touch', { onObject: true })).toBe('object');
+    expect(route('auto', 'mouse', { onObject: true })).toBe('object');
     expect(route('text', 'mouse', { onObject: true })).toBe('object');
+  });
+
+  it('en lápiz y teclado, el lápiz escribe encima de un objeto no seleccionado', () => {
+    expect(route('auto', 'pen', { onObject: true })).toBe('ink');
+  });
+
+  it('el lápiz manipula el objeto seleccionado y sus controladores', () => {
+    expect(route('auto', 'pen', { onObject: true, objectSelected: true })).toBe('object');
+  });
+
+  it('en solo texto, el lápiz manipula cualquier objeto', () => {
+    expect(route('text', 'pen', { onObject: true })).toBe('object');
   });
 
   it('un segundo dedo es un gesto (zoom y desplazamiento)', () => {
@@ -72,6 +84,17 @@ describe('routePointer: reglas previas a la tabla', () => {
 
   it('el lápiz no cuenta como segundo dedo', () => {
     expect(route('auto', 'pen', { activeTouches: 1 })).toBe('ink');
+  });
+});
+
+describe('pageTouchAction', () => {
+  it('mientras el lápiz puede dibujar, el navegador no desplaza la hoja con ningún puntero', () => {
+    expect(pageTouchAction('auto')).toBe('none');
+    expect(pageTouchAction('draw')).toBe('none');
+  });
+
+  it('en solo texto el desplazamiento es el nativo', () => {
+    expect(pageTouchAction('text')).toBe('pan-x pan-y');
   });
 });
 

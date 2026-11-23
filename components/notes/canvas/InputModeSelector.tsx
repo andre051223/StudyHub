@@ -8,7 +8,7 @@ import { INPUT_MODES, type InputMode } from '@/lib/ink/input';
 const OPTIONS: Record<InputMode, { label: string; hint: string; icons: React.ReactNode }> = {
   auto: {
     label: 'Lápiz y teclado',
-    hint: 'El lápiz dibuja y el teclado escribe; el dedo desplaza y coloca el cursor',
+    hint: 'El lápiz dibuja (también sobre las gráficas) y el teclado escribe; el dedo desplaza, coloca el cursor y selecciona objetos',
     icons: (
       <>
         <PenLine size={15} aria-hidden />

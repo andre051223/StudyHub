@@ -12,7 +12,8 @@ import { isEmptyBox, snapLine, straightPoints, strokeBounds, strokeInLasso, tran
 import { eraseArea, eraseWholeStrokes } from '@/lib/ink/eraser';
 import { finalizeStroke } from '@/lib/ink/simplify';
 import { isInkTool, type DrawTool } from '@/lib/ink/tools';
-import { routePointer, type InputMode } from '@/lib/ink/input';
+import { pageTouchAction, routePointer, type InputMode } from '@/lib/ink/input';
+import { clamp, momentumStep, PAN_SLOP_PX, pushSample, releaseVelocity, type PanSample, type Velocity } from '@/lib/ink/pan';
 import { newInkId } from '@/lib/ink/ids';
 import { MARGIN_X, PAPER_PALETTE, paperBackground } from '../paper';
 import { canvasResolution, drawStroke, prepareCanvas } from './render';
@@ -71,6 +72,13 @@ const OFFER_MS = 6000;
 const HOLD_MS = 500;
 const HOLD_TOLERANCE = 3;
 
+/**
+ * Rechazo de palma: un dedo que se apoya mientras el lápiz está cerca de la
+ * hoja (apoyado, o flotando encima hace menos de esto) es la palma o el
+ * meñique de quien escribe, no un dedo que quiere desplazar.
+ */
+const PALM_WINDOW_MS = 400;
+
 /** Margen que se deja bajo lo último escrito o dibujado antes de crecer. */
 const GROW_MARGIN = 240;
 const GROW_STEP = 480;
@@ -99,6 +107,23 @@ type Interaction =
       base: InkStroke[];
       baseObjects: CanvasObject[];
     };
+
+/** Un dedo desplazando la hoja (ver `lib/ink/pan.ts`). */
+interface Pan {
+  pointerId: number;
+  startX: number;
+  startY: number;
+  lastX: number;
+  lastY: number;
+  /** Posición del scroll con decimales: scrollLeft/scrollTop redondean. */
+  left: number;
+  top: number;
+  /** Ya pasó PAN_SLOP_PX: deja de ser un toque. */
+  started: boolean;
+  samples: PanSample[];
+  /** Bloque de código o tabla más ancho que la hoja: se desplaza primero en horizontal. */
+  inner: HTMLElement | null;
+}
 
 /** Vista previa mientras se borra, se mueve o se escala con el lazo. */
 interface Preview {
@@ -130,7 +155,7 @@ export function NotePage({
   settings,
   onPenDetected,
   doc,
-  commit,
+  commit: commitProp,
   pageHeight,
   growPageTo,
   paperType,
@@ -175,14 +200,35 @@ export function NotePage({
   const activeInkPointer = useRef<string | null>(null);
   const frame = useRef<number | null>(null);
   const hover = useRef<{ x: number; y: number } | null>(null);
+  /** Zona del lienzo en curso pintada en el último fotograma (se limpia solo eso). */
+  const liveDirty = useRef<Box | null>(null);
+  const pan = useRef<Pan | null>(null);
+  /** Dedos que empezaron desplazando: tras un pellizco, el que queda lo retoma. */
+  const panFingers = useRef(new Set<number>());
+  const momentum = useRef<number | null>(null);
+  /** `timeStamp` del último evento del lápiz sobre la hoja (apoyado o flotando). */
+  const penNearAt = useRef(-Infinity);
 
   // Lo que leen los manejadores de eventos: siempre el valor actual, nunca el
   // de un closure congelado.
   const latest = useRef({ doc, settings, inputMode, pageHeight, selection });
+  /** `finishInteraction` actual, para las escuchas de ventana. */
+  const finishRef = useRef<(cancelled: boolean) => void>(() => {});
   useEffect(() => {
     latest.current = { doc, settings, inputMode, pageHeight, selection };
     scaleRef.current = scale;
+    finishRef.current = finishInteraction;
   });
+
+  /**
+   * Confirma un cambio y lo deja ya en `latest`: si en el mismo evento se
+   * cierra un trazo y empieza otra interacción (un borrado, p. ej.), la
+   * segunda parte del documento con el trazo y no lo pierde al confirmar.
+   */
+  function commit(next: CanvasDoc) {
+    latest.current = { ...latest.current, doc: next };
+    commitProp(next);
+  }
 
   const palette = PAPER_PALETTE[settings.paperColor];
   const strokes = preview?.strokes ?? doc.strokes;
@@ -190,22 +236,75 @@ export function NotePage({
   /** Los objetos se manipulan salvo en «Solo dibujo». */
   const mode: EditMode = inputMode === 'draw' ? 'draw' : 'text';
 
-  // Con `touch-action: pan-x pan-y` (modos auto y texto), Chrome para Android
-  // también desplaza la hoja con el lápiz y corta el trazo con un
-  // `pointercancel`. Mientras el lápiz dibuja se cancelan sus eventos táctiles.
-  // Escuchas nativas y no pasivas: las props de React son pasivas. El
-  // `pointerdown` (que asigna activeInkPointer) llega antes que `touchstart`.
+  // Rechazo de palma: con el lápiz dibujando o cerca de la hoja se cancelan
+  // los eventos táctiles (los del lápiz y los de la palma), así la palma no
+  // mueve el cursor ni abre el teclado; y no siguen subiendo, así tampoco
+  // activan el pellizco de InkWorkspace (una palma suele dar dos contactos).
+  // Que el lápiz no desplace la hoja no depende de esto (Chrome entrega estos
+  // eventos como no cancelables durante la inercia de un desplazamiento): lo
+  // garantiza `touch-action: none`. Escuchas nativas y no pasivas: las props
+  // de React son pasivas. El `pointerdown` llega antes que `touchstart`.
   useEffect(() => {
     const el = pageRef.current;
     if (!el) return;
     function block(e: TouchEvent) {
-      if (activeInkPointer.current === 'pen' && e.cancelable) e.preventDefault();
+      // En «Solo texto» el lápiz no dibuja: ni palma que rechazar ni trazo que proteger.
+      if (latest.current.inputMode === 'text') return;
+      if (activeInkPointer.current !== 'pen') {
+        // Lápiz cerca, sin dibujar: solo se rechazan los contactos de la piel
+        // (`touchType` «direct»), nunca el propio lápiz (sus toques en los
+        // botones de la hoja deben llegar) ni los controles de la tinta.
+        if (e.timeStamp - penNearAt.current >= PALM_WINDOW_MS) return;
+        if ((e.target as Element | null)?.closest?.('[data-ink-ui]')) return;
+        const skin = Array.from(e.changedTouches).some((t) => (t as Touch & { touchType?: string }).touchType === 'direct');
+        if (!skin) return;
+      }
+      if (e.cancelable) e.preventDefault();
+      e.stopPropagation();
     }
     el.addEventListener('touchstart', block, { passive: false });
     el.addEventListener('touchmove', block, { passive: false });
     return () => {
       el.removeEventListener('touchstart', block);
       el.removeEventListener('touchmove', block);
+    };
+  }, []);
+
+  // La inercia del desplazamiento con el dedo se detiene con cualquier toque
+  // nuevo (dentro o fuera de la hoja) y con la rueda del ratón.
+  const stopMomentum = useCallback(() => {
+    if (momentum.current !== null) cancelAnimationFrame(momentum.current);
+    momentum.current = null;
+  }, []);
+  useEffect(() => {
+    const el = scrollerEl();
+    if (!el) return;
+    el.addEventListener('pointerdown', stopMomentum, true);
+    el.addEventListener('wheel', stopMomentum, { passive: true });
+    return () => {
+      el.removeEventListener('pointerdown', stopMomentum, true);
+      el.removeEventListener('wheel', stopMomentum);
+      stopMomentum();
+    };
+  }, [stopMomentum]);
+
+  // Si la página deja de verse o la ventana pierde el foco a mitad de trazo
+  // (otra app, un aviso del sistema, el menú del botón del S Pen), el
+  // `pointerup` puede no llegar nunca. Se cierra lo que hubiera en curso: si
+  // no, la interacción quedaba abierta y el lápiz no volvía a dibujar.
+  useEffect(() => {
+    function close() {
+      pan.current = null;
+      finishRef.current(false);
+    }
+    function onVisibility() {
+      if (document.visibilityState === 'hidden') close();
+    }
+    window.addEventListener('blur', close);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('blur', close);
+      document.removeEventListener('visibilitychange', onVisibility);
     };
   }, []);
 
@@ -274,8 +373,25 @@ export function NotePage({
     frame.current = null;
     const canvas = liveCanvas.current;
     if (!canvas) return;
-    const ctx = prepareCanvas(canvas, PAGE_WIDTH, latest.current.pageHeight, canvasResolution(PAGE_WIDTH, latest.current.pageHeight, scaleRef.current));
+    // Solo se limpia lo que se pintó en el fotograma anterior: limpiar entero
+    // un lienzo de hasta 16 Mpx en cada movimiento del lápiz (también al
+    // pasarlo por encima sin tocar) cargaba el hilo principal sin necesidad.
+    const ctx = prepareCanvas(
+      canvas,
+      PAGE_WIDTH,
+      latest.current.pageHeight,
+      canvasResolution(PAGE_WIDTH, latest.current.pageHeight, scaleRef.current),
+      false
+    );
     if (!ctx) return;
+    const prev = liveDirty.current;
+    if (prev) ctx.clearRect(prev.minX, prev.minY, prev.maxX - prev.minX, prev.maxY - prev.minY);
+    let dirty: Box | null = null;
+    const mark = (b: Box, pad: number) => {
+      if (isEmptyBox(b)) return;
+      const padded = { minX: b.minX - pad, minY: b.minY - pad, maxX: b.maxX + pad, maxY: b.maxY + pad };
+      dirty = dirty ? unionBoxes([dirty, padded]) : padded;
+    };
     const act = interaction.current;
     const { settings: s } = latest.current;
 
@@ -284,8 +400,23 @@ export function NotePage({
         s.ruler && act.points.length > 1
           ? straightPoints(act.points[0], snapLine(act.points[0], act.points[act.points.length - 1]))
           : flattenTriples(act.points);
-      drawStroke(ctx, currentStroke(act.tool, s, points), false);
+      const stroke = currentStroke(act.tool, s, points);
+      drawStroke(ctx, stroke, false);
+      // El contorno de perfect-freehand y la pluma caligráfica pueden salirse
+      // un poco del grosor nominal: margen holgado.
+      mark(strokeBounds(stroke), stroke.size * 1.5 + 4);
     } else if (act?.kind === 'lasso' && act.polygon.length >= 4) {
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      for (let i = 0; i + 1 < act.polygon.length; i += 2) {
+        minX = Math.min(minX, act.polygon[i]);
+        maxX = Math.max(maxX, act.polygon[i]);
+        minY = Math.min(minY, act.polygon[i + 1]);
+        maxY = Math.max(maxY, act.polygon[i + 1]);
+      }
+      mark({ minX, minY, maxX, maxY }, 4 / scaleRef.current + 2);
       ctx.save();
       ctx.setLineDash([6, 5]);
       ctx.lineWidth = 1.5 / scaleRef.current;
@@ -310,7 +441,11 @@ export function NotePage({
       ctx.arc(hover.current.x, hover.current.y, s.eraserSize / 2, 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
+      const { x, y } = hover.current;
+      const r = s.eraserSize / 2;
+      mark({ minX: x - r, minY: y - r, maxX: x + r, maxY: y + r }, 2 / scaleRef.current + 2);
     }
+    liveDirty.current = dirty;
   }, []);
 
   const requestLive = useCallback(() => {
@@ -334,10 +469,28 @@ export function NotePage({
     return [x, y, pressure];
   }
 
-  /** El puntero puede dibujar en el modo actual: entonces se pinta el cursor del borrador. */
-  function canHover(pointerType: string) {
-    const m = latest.current.inputMode;
+  /**
+   * El puntero puede dibujar en el modo actual y la herramienta es un
+   * borrador: entonces se pinta su círculo al pasar el lápiz por encima.
+   */
+  function wantsHoverCursor(pointerType: string) {
+    const { inputMode: m, settings: s } = latest.current;
+    if (s.tool !== 'eraser-area' && s.tool !== 'eraser-stroke') return false;
     return m === 'draw' ? pointerType !== 'touch' : m === 'auto' && pointerType === 'pen';
+  }
+
+  /**
+   * Captura el puntero en la página. Falla si el puntero ya no está apoyado
+   * (un `pointerdown` que llega tarde con el hilo principal ocupado): entonces
+   * no se empieza nada, porque su `pointerup` ya pasó y no la cerraría.
+   */
+  function capturePointer(pointerId: number): boolean {
+    try {
+      pageRef.current?.setPointerCapture(pointerId);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   /** Se descarta lo que estuviera haciendo el puntero activo (p. ej. al apoyar un segundo dedo). */
@@ -349,13 +502,103 @@ export function NotePage({
     requestLive();
   }
 
+  // ── Desplazamiento con el dedo ──────────────────────────────
+  function scrollerEl(): HTMLElement | null {
+    return outerRef.current?.closest<HTMLElement>('[data-ink-scroll]') ?? null;
+  }
+
+  function beginPan(e: React.PointerEvent, started: boolean) {
+    const el = scrollerEl();
+    if (!el) return;
+    const inner = (e.target as Element).closest<HTMLElement>('.ProseMirror pre, .ProseMirror .tableWrapper');
+    pan.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      lastX: e.clientX,
+      lastY: e.clientY,
+      left: el.scrollLeft,
+      top: el.scrollTop,
+      started,
+      samples: [{ t: e.timeStamp, x: e.clientX, y: e.clientY }],
+      inner: inner && inner.scrollWidth > inner.clientWidth ? inner : null,
+    };
+    if (started) capturePointer(e.pointerId);
+  }
+
+  function movePan(e: React.PointerEvent) {
+    const p = pan.current;
+    const el = scrollerEl();
+    if (!p || !el) return;
+    if (!p.started) {
+      if (Math.hypot(e.clientX - p.startX, e.clientY - p.startY) < PAN_SLOP_PX) return;
+      // Deja de ser un toque: desde aquí los movimientos de este dedo son de
+      // la página aunque salga de la hoja.
+      p.started = true;
+      p.left = el.scrollLeft;
+      p.top = el.scrollTop;
+      capturePointer(e.pointerId);
+    }
+    let dx = -(e.clientX - p.lastX);
+    const dy = -(e.clientY - p.lastY);
+    if (p.inner) {
+      const before = p.inner.scrollLeft;
+      p.inner.scrollLeft = before + dx;
+      dx -= p.inner.scrollLeft - before;
+    }
+    p.left = clamp(p.left + dx, 0, el.scrollWidth - el.clientWidth);
+    p.top = clamp(p.top + dy, 0, el.scrollHeight - el.clientHeight);
+    el.scrollLeft = p.left;
+    el.scrollTop = p.top;
+    p.lastX = e.clientX;
+    p.lastY = e.clientY;
+    pushSample(p.samples, { t: e.timeStamp, x: e.clientX, y: e.clientY });
+  }
+
+  function endPan(fling: boolean, now: number) {
+    const p = pan.current;
+    pan.current = null;
+    if (!p?.started || !fling) return;
+    const v = releaseVelocity(p.samples, now);
+    if (v.vx !== 0 || v.vy !== 0) startMomentum(v);
+  }
+
+  function startMomentum(initial: Velocity) {
+    const el = scrollerEl();
+    if (!el) return;
+    stopMomentum();
+    let v = initial;
+    let left = el.scrollLeft;
+    let top = el.scrollTop;
+    let last = performance.now();
+    const step = (now: number) => {
+      const dt = Math.min(48, Math.max(0, now - last));
+      last = now;
+      const r = momentumStep(v, dt);
+      const wantLeft = left + r.dx;
+      const wantTop = top + r.dy;
+      left = clamp(wantLeft, 0, el.scrollWidth - el.clientWidth);
+      top = clamp(wantTop, 0, el.scrollHeight - el.clientHeight);
+      // Al llegar a un borde, ese eje se detiene.
+      v = { vx: left === wantLeft ? r.v.vx : 0, vy: top === wantTop ? r.v.vy : 0 };
+      el.scrollLeft = left;
+      el.scrollTop = top;
+      if (r.done || (v.vx === 0 && v.vy === 0)) {
+        momentum.current = null;
+        return;
+      }
+      momentum.current = requestAnimationFrame(step);
+    };
+    momentum.current = requestAnimationFrame(step);
+  }
+
   // ── Eventos de puntero ──────────────────────────────────────
   function beginInteraction(e: React.PointerEvent, toolOverride?: DrawTool) {
     const { doc: d, settings: s } = latest.current;
     const tool = toolOverride ?? s.tool;
     const p = triple(e);
+    if (!capturePointer(e.pointerId)) return;
     activeInkPointer.current = e.pointerType;
-    pageRef.current?.setPointerCapture(e.pointerId);
     hideKeyboardWhileDrawing(latest.current.inputMode);
 
     setOffer(null);
@@ -375,6 +618,11 @@ export function NotePage({
     } else if (isInkTool(tool)) {
       interaction.current = { kind: 'ink', pointerId: e.pointerId, tool, points: [p], holdAt: { x: p[0], y: p[1] }, held: false };
       armHold();
+    } else {
+      // Sin interacción no habrá pointerup que limpie: el lápiz no puede
+      // quedar marcado como activo (bloquearía todos los toques).
+      activeInkPointer.current = null;
+      return;
     }
     hover.current = { x: p[0], y: p[1] };
     requestLive();
@@ -433,66 +681,132 @@ export function NotePage({
    *   eventos de ratón de compatibilidad, así el cursor de texto no se mueve,
    *   el editor no pierde el foco y el teclado virtual sigue abierto; y
    *   `stopPropagation()` evita que el texto o los objetos lo reciban.
-   * - `text` / `object`: se deja pasar al editor (cursor, selección,
-   *   desplazamiento nativo) o a la capa de objetos.
+   * - `text` / `object`: se deja pasar al editor (cursor, selección) o a la
+   *   capa de objetos. Con un dedo, además, se desplaza la hoja.
+   * - `scroll`: el dedo solo desplaza la hoja.
    * - `gesture`: segundo dedo. Se cancela lo que hacía el primero; el zoom y
    *   el desplazamiento los hace el pellizco de InkWorkspace.
+   *
+   * Con `touch-action: none` (modos que dibujan) el desplazamiento con el
+   * dedo lo hace la página (beginPan); en «Solo texto» es el nativo.
    */
   function handlePointerDownCapture(e: React.PointerEvent) {
-    const { inputMode: m } = latest.current;
-    if (e.pointerType === 'pen') onPenDetected();
+    const { inputMode: m, settings: s } = latest.current;
+    const isTouch = e.pointerType === 'touch';
+    if (e.pointerType === 'pen') {
+      penNearAt.current = e.timeStamp;
+      onPenDetected();
+    }
     const target = e.target as Element;
     // Controles propios de la tinta (caja del lazo, «Convertir en forma»):
     // los manejan sus propios onPointerDown.
     if (target.closest('[data-ink-ui]')) return;
 
-    const onObject = target.closest('[data-canvas-object]') !== null;
-    if (e.pointerType === 'touch') {
-      // El primer dedo de un gesto nuevo: lo que quedara apuntado es de un
-      // gesto que el navegador canceló sin avisar a la página.
-      if (e.isPrimary) touches.current.clear();
+    if (isTouch) {
+      if (e.isPrimary) {
+        // El primer dedo de un gesto nuevo: lo que quedara apuntado es de un
+        // gesto que el navegador cerró sin avisar a la página.
+        touches.current.clear();
+        panFingers.current.clear();
+        pan.current = null;
+        if (interaction.current && activeInkPointer.current === 'touch') finishInteraction(false);
+      }
+      // Rechazo de palma: con el lápiz dibujando o flotando sobre la hoja, un
+      // dedo no hace nada (ni desplaza ni coloca el cursor). Solo en los modos
+      // que dibujan: en «Solo texto» el lápiz no escribe y no hay palma que
+      // rechazar.
+      const penBusy = activeInkPointer.current === 'pen' || e.timeStamp - penNearAt.current < PALM_WINDOW_MS;
+      if (penBusy && m !== 'text') {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
     }
-    const activeTouches = e.pointerType === 'touch' ? touches.current.size : 0;
-    if (e.pointerType === 'touch') touches.current.add(e.pointerId);
+
+    const objectEl = target.closest('[data-canvas-object]');
+    const onObject = objectEl !== null;
+    const objectSelected = onObject && selectedObjectId !== null && objectEl.getAttribute('data-canvas-object') === selectedObjectId;
+    const activeTouches = isTouch ? touches.current.size : 0;
+    if (isTouch) touches.current.add(e.pointerId);
 
     const route = routePointer({
       inputMode: m,
       pointerType: e.pointerType,
       buttons: e.buttons,
       onObject,
+      objectSelected,
       activeTouches,
       placing: placing !== null,
-      touchDraws: latest.current.settings.touchDraw,
+      touchDraws: s.touchDraw,
     });
 
     if (route === 'gesture') {
+      pan.current = null;
       const act = interaction.current;
       if (act && touches.current.has(act.pointerId)) cancelInteraction();
       return;
     }
 
-    if (m !== 'draw' && !onObject) {
-      // Tocar fuera de los objetos los deselecciona. Si se estaba escribiendo
-      // en una forma, primero se confirma su texto (blur síncrono).
+    if (m !== 'draw' && route !== 'object') {
+      // Tocar fuera de los objetos (o escribir encima con el lápiz) los
+      // deselecciona. Si se estaba escribiendo en una forma, primero se
+      // confirma su texto (blur síncrono).
       if (editingTextId && document.activeElement instanceof HTMLElement) document.activeElement.blur();
       onSelectObject(null);
     }
 
+    if (isTouch && (route === 'scroll' || route === 'text') && pageTouchAction(m) === 'none') {
+      // El dedo desplaza la hoja. El evento sigue hasta el editor: un toque
+      // sin moverse coloca el cursor como siempre.
+      panFingers.current.add(e.pointerId);
+      beginPan(e, false);
+      return;
+    }
+
     if (route !== 'ink' && route !== 'eraser') return;
-    if (interaction.current) return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if (interaction.current) {
+      // Un dedo no interrumpe a un lápiz ni a un ratón.
+      if (isTouch) return;
+      // Un lápiz o un ratón no se apoyan dos veces: si queda una interacción
+      // abierta, su pointerup se perdió. Antes esto hacía `return` y el lápiz
+      // dejaba de dibujar hasta recargar la página. Lo de un dedo (palma) se
+      // descarta; lo de un lápiz, se guarda tal como quedó.
+      if (activeInkPointer.current === 'touch') cancelInteraction();
+      else finishInteraction(false);
+    }
     e.preventDefault();
     e.stopPropagation();
+    // El lápiz manda: si una palma estaba desplazando la hoja, se detiene.
+    pan.current = null;
     beginInteraction(e, route === 'eraser' ? 'eraser-stroke' : undefined);
   }
 
   function handlePointerMove(e: React.PointerEvent) {
+    // También al flotar sobre la hoja sin tocarla (S Pen, Apple Pencil con hover).
+    if (e.pointerType === 'pen') penNearAt.current = e.timeStamp;
     // Con dos o más dedos el gesto es de InkWorkspace.
     if (touches.current.size >= 2 && touches.current.has(e.pointerId)) return;
 
+    if (pan.current?.pointerId === e.pointerId) {
+      movePan(e);
+      return;
+    }
+    if (
+      e.pointerType === 'touch' &&
+      !pan.current &&
+      !interaction.current &&
+      touches.current.size === 1 &&
+      panFingers.current.has(e.pointerId)
+    ) {
+      // Tras un pellizco, el dedo que queda apoyado sigue desplazando.
+      beginPan(e, true);
+      return;
+    }
+
     const act = interaction.current;
     if (!act) {
-      if (canHover(e.pointerType)) {
+      if (wantsHoverCursor(e.pointerType)) {
         const { x, y } = toLogical(e.clientX, e.clientY);
         hover.current = { x, y };
         requestLive();
@@ -549,18 +863,43 @@ export function NotePage({
   }
 
   function handlePointerUp(e: React.PointerEvent) {
+    if (e.pointerType === 'pen') penNearAt.current = e.timeStamp;
     touches.current.delete(e.pointerId);
+    panFingers.current.delete(e.pointerId);
+    if (pan.current?.pointerId === e.pointerId) endPan(e.type !== 'pointercancel', e.timeStamp);
 
     const act = interaction.current;
     if (!act || act.pointerId !== e.pointerId) return;
+    finishInteraction(e.type === 'pointercancel');
+  }
+
+  /**
+   * La página perdió la captura sin `pointerup` (otra app tomó el puntero, el
+   * sistema lo canceló sin avisar…): se cierra la interacción igual. Solo
+   * cuenta la captura de la propia página: `lostpointercapture` sube desde los
+   * hijos (p. ej. al pasar la captura implícita de un dedo a la página).
+   */
+  function handleLostPointerCapture(e: React.PointerEvent) {
+    if (e.target !== pageRef.current) return;
+    if (pan.current?.pointerId === e.pointerId) pan.current = null;
+    if (interaction.current?.pointerId === e.pointerId) finishInteraction(false);
+  }
+
+  /**
+   * Cierra la interacción en curso. `cancelled` (pointercancel): el trazo y
+   * el borrado se conservan tal como quedaron (el usuario los vio en
+   * pantalla); el lazo, mover y escalar se deshacen.
+   */
+  function finishInteraction(cancelled: boolean) {
+    const act = interaction.current;
+    if (!act) return;
     interaction.current = null;
     activeInkPointer.current = null;
     const { doc: d, settings: s, pageHeight: h } = latest.current;
-    const cancelled = e.type === 'pointercancel';
 
     if (holdTimer.current) clearTimeout(holdTimer.current);
 
-    if (act.kind === 'ink' && !cancelled) {
+    if (act.kind === 'ink' && (!cancelled || act.points.length > 1)) {
       const points =
         s.ruler && act.points.length > 1
           ? straightPoints(act.points[0], snapLine(act.points[0], act.points[act.points.length - 1]))
@@ -570,12 +909,12 @@ export function NotePage({
       const bottom = strokeBounds(stroke).maxY;
       if (bottom + GROW_MARGIN > h) growPageTo(bottom + GROW_STEP);
       // Lápiz quieto al final: ofrecer la forma limpia (no con el resaltador).
-      if (act.held && s.shapeRecognition && act.tool !== 'highlighter' && !s.ruler) {
+      if (!cancelled && act.held && s.shapeRecognition && act.tool !== 'highlighter' && !s.ruler) {
         const shape = recognizeShape(stroke.points);
         if (shape) setOffer({ strokeId: stroke.id, shape });
       }
     } else if (act.kind === 'erase') {
-      if (act.changed && !cancelled) commit({ strokes: act.working, objects: act.workingObjects });
+      if (act.changed) commit({ strokes: act.working, objects: act.workingObjects });
       setPreview(null);
     } else if (act.kind === 'lasso' && !cancelled) {
       const ids = [
@@ -599,7 +938,10 @@ export function NotePage({
     requestLive();
   }
 
-  function handlePointerLeave() {
+  function handlePointerLeave(e: React.PointerEvent) {
+    // El lápiz se alejó de la hoja (fuera de alcance o hacia la cinta): los
+    // dedos vuelven a desplazar en el acto.
+    if (e.pointerType === 'pen' && !interaction.current) penNearAt.current = -Infinity;
     if (!interaction.current) {
       hover.current = null;
       requestLive();
@@ -616,12 +958,27 @@ export function NotePage({
     return isEmptyBox(b) ? null : b;
   }, [selection, strokes, objects]);
 
+  /**
+   * Antes de mover o escalar la selección: un dedo no interrumpe al lápiz que
+   * dibuja (palma); cualquier otra interacción abierta es de un puntero que
+   * ya se levantó. Devuelve si se puede empezar.
+   */
+  function claimPointer(e: React.PointerEvent): boolean {
+    if (interaction.current) {
+      if (e.pointerType === 'touch' && activeInkPointer.current !== 'touch') return false;
+      finishInteraction(false);
+    }
+    if (!capturePointer(e.pointerId)) return false;
+    activeInkPointer.current = e.pointerType;
+    pan.current = null;
+    return true;
+  }
+
   function startMove(e: React.PointerEvent) {
     e.stopPropagation();
     e.preventDefault();
     const [x, y] = triple(e);
-    activeInkPointer.current = e.pointerType;
-    pageRef.current?.setPointerCapture(e.pointerId);
+    if (!claimPointer(e)) return;
     interaction.current = {
       kind: 'move',
       pointerId: e.pointerId,
@@ -637,8 +994,7 @@ export function NotePage({
     e.preventDefault();
     if (!selectionBox) return;
     const [x, y] = triple(e);
-    activeInkPointer.current = e.pointerType;
-    pageRef.current?.setPointerCapture(e.pointerId);
+    if (!claimPointer(e)) return;
     const originX = selectionBox.minX;
     const originY = selectionBox.minY;
     interaction.current = {
@@ -768,12 +1124,12 @@ export function NotePage({
             width: PAGE_WIDTH,
             height: pageHeight,
             transform: `scale(${scale})`,
-            // pan-x pan-y: el dedo desplaza en ambos ejes (con inercia) y el
-            // pellizco no hace zoom del navegador; lo hace InkWorkspace.
-            // En «Solo dibujo» el dedo también desplaza, salvo con «Dibujar
-            // con el dedo»; el lápiz no desplaza porque NotePage cancela sus
-            // eventos táctiles mientras dibuja.
-            touchAction: mode === 'draw' && settings.touchDraw ? 'none' : 'pan-x pan-y',
+            // Con el lápiz dibujando («Lápiz y teclado», «Solo dibujo»):
+            // `none`, el navegador no desplaza con ningún puntero y el lápiz
+            // nunca se comporta como un dedo. El dedo desplaza con beginPan
+            // (con inercia) y el pellizco lo hace InkWorkspace. En «Solo
+            // texto», desplazamiento nativo (ver pageTouchAction).
+            touchAction: pageTouchAction(inputMode),
             cursor,
             ...paperStyle,
           }}
@@ -781,6 +1137,7 @@ export function NotePage({
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
           onPointerCancel={handlePointerUp}
+          onLostPointerCapture={handleLostPointerCapture}
           onPointerLeave={handlePointerLeave}
           aria-label={mode === 'draw' ? 'Página en modo dibujo' : undefined}
         >

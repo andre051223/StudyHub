@@ -227,7 +227,8 @@ StudyHub/
 │   ├── ink/                          # Tinta, funciones puras (ver §5.8): points, geometry,
 │   │                                 # simplify, eraser, calligraphy, recognize, history,
 │   │                                 # merge, serialize, tools, ids + ink.test.ts,
-│   │                                 # input (+ input.test.ts): modo de entrada y routePointer
+│   │                                 # input (+ input.test.ts): modo de entrada y routePointer,
+│   │                                 # pan (+ pan.test.ts): desplazamiento con el dedo e inercia
 │   ├── canvas/                       # Objetos de la página: objects, transform, shapes
 │   │                                 # + canvas.test.ts
 │   ├── math/expression.ts + .test.ts # Analizador seguro de y = f(x)
@@ -440,25 +441,40 @@ Se elige con el control segmentado de la barra superior (`InputModeSelector`, qu
 
 | `inputMode` | Lápiz | Dedo | Ratón |
 |---|---|---|---|
-| `auto` «Lápiz y teclado» (por defecto) | dibuja | desplaza, zoom, cursor | texto |
-| `draw` «Solo dibujo» | dibuja | dibuja (dos dedos: zoom y desplazamiento) | dibuja |
+| `auto` «Lápiz y teclado» (por defecto) | dibuja | desplaza, zoom, cursor, selecciona objetos | texto |
+| `draw` «Solo dibujo» | dibuja | desplaza (con «Dibujar con el dedo»: dibuja; dos dedos: zoom y desplazamiento) | dibuja |
 | `text` «Solo texto» | cursor y selección | desplaza, cursor | texto |
 
-`routePointer()` decide cada `pointerdown` (`ink` · `eraser` · `text` · `gesture` · `object`);
-el botón lateral o el extremo borrador (`buttons & 2`, `buttons & 32`) borran en `auto` y
-`draw`. `NotePage` lo aplica en `onPointerDownCapture`: con `ink`/`eraser` hace
+`routePointer()` decide cada `pointerdown` (`ink` · `eraser` · `text` · `scroll` · `gesture` ·
+`object`); el botón lateral o el extremo borrador (`buttons & 2`, `buttons & 32`) borran en
+`auto` y `draw`. En `auto` el lápiz escribe **encima** de formas y gráficas; solo las manipula
+si ya están seleccionadas (los controladores de giro y tamaño llevan `data-canvas-object` del
+objeto). `NotePage` lo aplica en `onPointerDownCapture`: con `ink`/`eraser` hace
 `preventDefault()` + `stopPropagation()`, así el editor **no pierde el foco** y el teclado
-sigue escribiendo mientras el lápiz dibuja. Con `touch-action: pan-x pan-y` Chrome para
-Android desplazaría con el lápiz y cortaría el trazo: escuchas `touchstart`/`touchmove` nativas
-y no pasivas lo cancelan mientras dibuja un lápiz. Los controles propios de la tinta llevan
-`data-ink-ui` y la captura los deja pasar. Ctrl+Z en `auto` deshace la última capa modificada
+sigue escribiendo mientras el lápiz dibuja. Los controles propios de la tinta llevan
+`data-ink-ui` y la captura los deja pasar.
+
+**El lápiz nunca desplaza la hoja (`pageTouchAction`).** En `auto` y `draw` la hoja lleva
+`touch-action: none` y el desplazamiento con un dedo lo hace la propia página (`beginPan` en
+`NotePage`, inercia con `lib/ink/pan.ts`); en `text`, `pan-x pan-y` nativo. **No volver a
+`pan-x pan-y` en los modos que dibujan:** `touch-action` no distingue lápiz de dedo, y frenar
+al lápiz cancelando sus `touchstart` falla porque Chrome los entrega como no cancelables durante
+la inercia de un desplazamiento anterior o con otro contacto ya desplazando; entonces el lápiz
+desplazaba la hoja como un dedo y el trazo se perdía con un `pointercancel`. **Rechazo de
+palma:** mientras el lápiz dibuja o flota sobre la hoja (`PALM_WINDOW_MS`), los contactos de piel
+(`touchType: 'direct'`) se ignoran y no llegan al pellizco. **Ninguna interacción puede quedar
+abierta:** un `pointerdown` de lápiz o ratón con otra interacción abierta cierra la anterior (su
+`pointerup` se perdió), y también se cierran con `lostpointercapture`, `blur` de la ventana y
+`visibilitychange`; si `setPointerCapture` falla no se empieza nada. Las herramientas leídas de
+`localStorage` se validan con `isDrawTool`. Los contornos de los trazos terminados se guardan en
+una caché (`WeakMap` en `render.ts`) y el lienzo del trazo en curso solo limpia la zona que pintó. Ctrl+Z en `auto` deshace la última capa modificada
 (`lastLayerRef`: `'ink'` en cada `commit` de la tinta, `'text'` en `onUpdate` de Tiptap). Los
 ajustes del lápiz se recuerdan en `localStorage` (`studyhub_ink_settings`), con `try/catch`;
 los antiguos `penOnly`/`autoSwitch` migran a `inputMode: 'auto'`.
 
 **Zoom y desplazamiento.** El pellizco es propio de la hoja en todos los modos: escuchas
-táctiles nativas en `[data-ink-scroll]` (no Pointer Events: con `pan-x pan-y` el navegador
-envía `pointercancel` en cuanto los dedos se mueven), zoom alrededor del punto medio de los
+táctiles nativas en `[data-ink-scroll]` (no Pointer Events: fuera de la hoja, con `pan-x pan-y`,
+el navegador envía `pointercancel` en cuanto los dedos se mueven), zoom alrededor del punto medio de los
 dedos y la escala en un estado local (`liveScale`) que solo se confirma en `pageZoom` al
 soltar; la resolución de los `<canvas>` usa la escala confirmada (`renderScale`). **Regla de
 maquetación:** todo contenedor flex que contenga algo de ancho fijo (la hoja mide

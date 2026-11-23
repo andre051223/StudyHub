@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import type { InkStroke } from '../types';
 import { flattenTriples, round1, toTriples, type Triple } from './points';
+import { isDrawTool } from './tools';
 import {
   boxesIntersect,
   distanceToSegment,
@@ -232,5 +233,19 @@ describe('pluma caligráfica', () => {
       }, 0)) / 2;
     expect(area(parallel)).toBeLessThan(area(perpendicular));
     expect(width([[0, 0, 1]]).w).toBeGreaterThan(0);
+  });
+});
+
+describe('isDrawTool', () => {
+  it('acepta las herramientas de la pestaña Dibujar', () => {
+    for (const t of ['pen', 'pencil', 'calligraphy', 'marker', 'highlighter', 'eraser-stroke', 'eraser-area', 'lasso']) {
+      expect(isDrawTool(t)).toBe(true);
+    }
+  });
+
+  it('rechaza valores de otras versiones o corruptos (dejaban el lápiz sin dibujar)', () => {
+    for (const t of ['eraser', 'select', '', 'toString', 'constructor', 3, null, undefined, {}]) {
+      expect(isDrawTool(t)).toBe(false);
+    }
   });
 });
