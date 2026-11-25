@@ -9,6 +9,7 @@ import {
   ArrowLeft,
   Home,
   PlusSquare,
+  Image as ImageIcon,
   Table as TableIcon,
   Trash2,
   Tag,
@@ -36,11 +37,13 @@ import type { SaveStatus } from './canvas/useCanvasPersistence';
 import { useAutosave } from '@/hooks/useAutosave';
 import { snapshotOf } from '@/lib/autosave';
 import type { RibbonTextTab } from './canvas/InkWorkspace';
+import type { InsertImages } from './canvas/images';
+import { NodeSelection } from '@tiptap/pm/state';
 import { buildEditorExtensions } from './editor/extensions';
 import { objectsSearchText } from '@/lib/canvas/objects';
 import { normalizeObjects } from '@/lib/ink/serialize';
 import { HomeToolbar } from './editor/HomeToolbar';
-import { InsertToolbar, TableToolbar } from './editor/InsertToolbar';
+import { InlineImageToolbar, InsertToolbar, TableToolbar } from './editor/InsertToolbar';
 
 /**
  * La tinta (canvas, Pointer Events, localStorage) solo existe en el
@@ -159,6 +162,9 @@ export function NoteEditor({ note, notebook, section, siblings, moveTargets, use
   /** Última capa modificada, para que Ctrl+Z deshaga lo último hecho (texto o tinta). */
   const lastLayerRef = useRef<'ink' | 'text' | null>(null);
 
+  /** Inserta imágenes flotantes en la hoja; la registra InkWorkspace al montar. */
+  const imageInsertRef = useRef<InsertImages | null>(null);
+
   /** Lo que se guarda en `notes`, leído en el momento de guardar. */
   const readFields = useCallback(() => {
     const e = editorRef.current;
@@ -213,6 +219,15 @@ export function NoteEditor({ note, notebook, section, siblings, moveTargets, use
 
   // La pestaña contextual «Tabla» aparece con el cursor dentro de una tabla.
   const inTable = useEditorState({ editor, selector: ({ editor: e }) => e?.isActive('table') ?? false }) ?? false;
+  // Y «Imagen», con una imagen del texto seleccionada.
+  const inlineImageSelected =
+    useEditorState({
+      editor,
+      selector: ({ editor: e }) => {
+        const s = e?.state.selection;
+        return s instanceof NodeSelection && s.node.type.name === 'image';
+      },
+    }) ?? false;
 
   const handleObjectsText = useCallback(
     (text: string) => {
@@ -223,25 +238,54 @@ export function NoteEditor({ note, notebook, section, siblings, moveTargets, use
     [markDirty]
   );
 
-  async function handleImageUpload(file: File) {
-    const path = `${(await supabase.auth.getUser()).data.user?.id}/${Date.now()}-${file.name}`;
-    const { error } = await supabase.storage.from('notes-images').upload(path, file);
-    if (error) { toast.error('Error al subir imagen'); return null; }
-    const { data: { publicUrl } } = supabase.storage.from('notes-images').getPublicUrl(path);
-    return publicUrl;
-  }
-
-  async function handleImageInsert() {
+  /**
+   * «Insertar › Imagen»: las imágenes entran como objetos flotantes de la hoja
+   * (se mueven y se redimensionan). Las sube InkWorkspace.
+   */
+  function handleImageInsert() {
     const input = document.createElement('input');
     input.type = 'file';
     input.accept = 'image/*';
-    input.onchange = async (e) => {
-      const file = (e.target as HTMLInputElement).files?.[0];
-      if (!file) return;
-      const url = await handleImageUpload(file);
-      if (url) editor?.chain().focus().setImage({ src: url }).run();
+    input.multiple = true;
+    input.onchange = () => {
+      const files = Array.from(input.files ?? []).filter((f) => f.type.startsWith('image/'));
+      if (files.length === 0) return;
+      void imageInsertRef.current?.(files.map((file) => ({ kind: 'file', file, name: file.name })));
     };
     input.click();
+  }
+
+  /**
+   * Imagen dentro del texto (páginas de antes) → objeto flotante en el mismo
+   * sitio y con el mismo ancho. Solo se quita del texto si entró en la hoja.
+   */
+  async function floatSelectedImage() {
+    const e = editorRef.current;
+    const insert = imageInsertRef.current;
+    if (!e || !insert) return;
+    const { selection } = e.state;
+    if (!(selection instanceof NodeSelection) || selection.node.type.name !== 'image') return;
+    const pos = selection.from;
+    const node = selection.node;
+    const dom = e.view.nodeDOM(pos);
+    const img = dom instanceof HTMLImageElement ? dom : dom instanceof HTMLElement ? dom.querySelector('img') : null;
+    const rect = img?.getBoundingClientRect();
+    const ok = await insert(
+      // offsetWidth está en unidades lógicas: la hoja se escala con transform.
+      [{ kind: 'url', src: String(node.attrs.src ?? ''), alt: String(node.attrs.alt ?? ''), width: img?.offsetWidth || undefined }],
+      rect ? { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 } : undefined
+    );
+    if (!ok) return;
+    // La posición puede haber cambiado mientras se subía (imagen incrustada).
+    let at = e.state.doc.nodeAt(pos) === node ? pos : -1;
+    if (at < 0) {
+      e.state.doc.descendants((n, p) => {
+        if (at >= 0) return false;
+        if (n === node) at = p;
+        return true;
+      });
+    }
+    if (at >= 0) e.chain().deleteRange({ from: at, to: at + node.nodeSize }).run();
   }
 
   async function handleDelete() {
@@ -378,6 +422,9 @@ export function NoteEditor({ note, notebook, section, siblings, moveTargets, use
     },
     ...(inTable
       ? [{ id: 'table', label: 'Tabla', icon: <TableIcon size={15} />, content: <TableToolbar editor={editor} />, contextual: true }]
+      : []),
+    ...(inlineImageSelected && editor
+      ? [{ id: 'inline-image', label: 'Imagen', icon: <ImageIcon size={15} />, content: <InlineImageToolbar editor={editor} onFloat={() => void floatSelectedImage()} />, contextual: true }]
       : []),
   ];
 
@@ -585,6 +632,7 @@ export function NoteEditor({ note, notebook, section, siblings, moveTargets, use
           onObjectsTextChange={handleObjectsText}
           lastLayerRef={lastLayerRef}
           modeSlot={modeSlot}
+          imageInsertRef={imageInsertRef}
           header={
             // Como en OneNote: el título escrito en la esquina superior
             // izquierda del papel, subrayado, con la fecha y la hora de

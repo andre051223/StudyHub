@@ -107,6 +107,42 @@ describe('borrador', () => {
     expect(r.changed).toBe(false);
     expect(r.strokes).toBe(strokes);
   });
+
+  it('no añade puntos al trazo al borrar (antes se densificaba entero)', () => {
+    const s = hline('a', 0, 300, 0);
+    const before = s.points.length / 3;
+    const parts = splitStrokeByCircle(s, 150, 0, 10, newId);
+    const after = parts.reduce((n, p) => n + p.points.length / 3, 0);
+    expect(parts).toHaveLength(2);
+    expect(after).toBeLessThanOrEqual(before);
+  });
+
+  it('corta justo en el borde del círculo, con la presión interpolada', () => {
+    const sparse = stroke('a', [[0, 0, 0], [100, 0, 1]]);
+    const [left, right] = splitStrokeByCircle(sparse, 50, 0, 5, newId);
+    // Alcance = radio 5 + medio grosor 1 (+ un margen mínimo).
+    expect(left.points.slice(-3)[0]).toBeCloseTo(44, 0);
+    expect(right.points[0]).toBeCloseTo(56, 0);
+    expect(left.points.slice(-3)[2]).toBeCloseTo(0.44, 1);
+  });
+
+  it('con el borrador quieto, la segunda pasada no vuelve a cortar', () => {
+    const first = eraseArea([hline('a', 0, 100, 0)], 50, 0.03, 5, newId);
+    expect(first.changed).toBe(true);
+    const again = eraseArea(first.strokes, 50, 0.03, 5, newId);
+    expect(again.changed).toBe(false);
+    expect(again.strokes).toBe(first.strokes);
+  });
+
+  it('borrar el extremo deja un solo tramo y uno de un punto desaparece', () => {
+    expect(splitStrokeByCircle(hline('a', 0, 100, 0), 0, 0, 5, newId)).toHaveLength(1);
+    expect(splitStrokeByCircle(stroke('p', [[10, 10, 0.5]]), 10, 10, 5, newId)).toHaveLength(0);
+  });
+
+  it('por trazo sin tocar nada devuelve la misma lista', () => {
+    const strokes = [hline('a', 0, 100, 0)];
+    expect(eraseWholeStrokes(strokes, 50, 300, 5).strokes).toBe(strokes);
+  });
 });
 
 describe('simplificación', () => {

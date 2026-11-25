@@ -14,7 +14,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import type { CanvasObject, CartesianData, ChartData, ShapeData } from '@/lib/types';
+import type { CanvasObject, CartesianData, ChartData, ImageData, ShapeData } from '@/lib/types';
 import { CHART_COLORS, isLineKind } from '@/lib/canvas/objects';
 import { arrowHeadPath, arrowInset, dashArray, shapePath, textArea } from '@/lib/canvas/shapes';
 import { compileExpression, sampleFunction } from '@/lib/math/expression';
@@ -39,6 +39,7 @@ interface Props {
 export const ObjectView = memo(function ObjectView({ object, paperText, interactive, hideText }: Props) {
   if (object.type === 'shape') return <ShapeView data={object.data} width={object.width} height={object.height} interactive={interactive} hideText={hideText} />;
   if (object.type === 'chart') return <ChartView data={object.data} width={object.width} height={object.height} paperText={paperText} />;
+  if (object.type === 'image') return <ImageView data={object.data} />;
   return <CartesianView id={object.id} data={object.data} width={object.width} height={object.height} paperText={paperText} />;
 });
 
@@ -123,6 +124,27 @@ export function ShapeView({
         </div>
       )}
     </>
+  );
+}
+
+// ── Imágenes ──────────────────────────────────────────────────
+
+/**
+ * La imagen llena su caja: la proporción la cuida el redimensionado (las
+ * esquinas la conservan). No se puede arrastrar como archivo ni seleccionar:
+ * los gestos son de ObjectLayer.
+ */
+export function ImageView({ data }: { data: ImageData }) {
+  return (
+    // eslint-disable-next-line @next/next/no-img-element -- origen arbitrario (pegado de la web) y tamaño libre: next/image no aplica
+    <img
+      src={data.src}
+      alt={data.alt}
+      draggable={false}
+      decoding="async"
+      className="absolute inset-0 w-full h-full select-none"
+      style={{ objectFit: 'fill', pointerEvents: 'none', WebkitUserSelect: 'none', WebkitTouchCallout: 'none' }}
+    />
   );
 }
 

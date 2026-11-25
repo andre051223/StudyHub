@@ -1,12 +1,13 @@
 'use client';
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, BarChart3, Grid3x3, Minus, PanelBottom, PanelTop, PenLine, Plus, Shapes } from 'lucide-react';
+import { AlertTriangle, BarChart3, Grid3x3, Image as ImageIcon, Minus, PanelBottom, PanelTop, PenLine, Plus, Shapes } from 'lucide-react';
 import { toast } from 'sonner';
 import type { CanvasObject, NoteCanvas, PaperType, ShapeKind } from '@/lib/types';
 import { createClient } from '@/lib/supabase/client';
 import { updatePaperSchema } from '@/lib/api/schemas';
-import { createCartesian, createChart, objectsSearchText } from '@/lib/canvas/objects';
+import { createCartesian, createChart, createImage, objectsSearchText } from '@/lib/canvas/objects';
+import { imagesFromTransfer, measureImage, resolveImageSource, type ImageSource, type InsertImages } from './images';
 import { translateObject } from '@/lib/canvas/transform';
 import { newInkId } from '@/lib/ink/ids';
 import { cn } from '@/lib/utils';
@@ -37,6 +38,14 @@ export interface RibbonTextTab {
 const DRAW_TAB = 'draw';
 const INSERT_TAB = 'insert';
 const OBJECT_TAB = 'object';
+
+const OBJECT_TAB_LABELS: Record<CanvasObject['type'], string> = { shape: 'Forma', chart: 'Gráfica', cartesian: 'Plano', image: 'Imagen' };
+const OBJECT_TAB_ICONS: Record<CanvasObject['type'], React.ReactNode> = {
+  shape: <Shapes size={15} />,
+  chart: <BarChart3 size={15} />,
+  cartesian: <Grid3x3 size={15} />,
+  image: <ImageIcon size={15} />,
+};
 
 /** Niveles de los botones de zoom. */
 const ZOOM_STEPS = [0.5, 0.67, 0.75, 0.9, 1, 1.25, 1.5, 1.75, 2, 2.5, 3];
@@ -100,6 +109,11 @@ interface Props {
   lastLayerRef: React.RefObject<'ink' | 'text' | null>;
   /** Hueco de la barra superior donde va el selector de modo de entrada. */
   modeSlot?: HTMLElement | null;
+  /**
+   * Aquí InkWorkspace deja su función para insertar imágenes flotantes: la
+   * usa el botón «Insertar › Imagen» de NoteEditor.
+   */
+  imageInsertRef?: React.RefObject<InsertImages | null>;
 }
 
 /**
@@ -130,6 +144,7 @@ export default function InkWorkspace({
   onObjectsTextChange,
   lastLayerRef,
   modeSlot,
+  imageInsertRef,
 }: Props) {
   const supabase = useMemo(() => createClient(), []);
   const { settings, update, pickColor } = useInkSettings();
@@ -321,8 +336,8 @@ export default function InkWorkspace({
   const objectTab: RibbonTextTab | null = selectedObject
     ? {
         id: OBJECT_TAB,
-        label: selectedObject.type === 'shape' ? 'Forma' : selectedObject.type === 'chart' ? 'Gráfica' : 'Plano',
-        icon: selectedObject.type === 'shape' ? <Shapes size={15} /> : selectedObject.type === 'chart' ? <BarChart3 size={15} /> : <Grid3x3 size={15} />,
+        label: OBJECT_TAB_LABELS[selectedObject.type],
+        icon: OBJECT_TAB_ICONS[selectedObject.type],
         contextual: true,
         content: null,
       }
@@ -430,6 +445,136 @@ export default function InkWorkspace({
     return pageApi.current?.visibleCenter() ?? { x: 480, y: 300 };
   }
 
+  // ── Imágenes flotantes ──────────────────────────────────────
+  // La subida es asíncrona: al terminar, el documento se lee por ref (el de
+  // este render ya puede ser viejo si mientras tanto se dibujó algo).
+  const docRef = useRef(doc);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    docRef.current = doc;
+  });
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  /**
+   * Pegar (Ctrl+V), soltar o elegir imágenes: cada una entra como objeto
+   * flotante de la hoja, centrada en `at` (por defecto, el centro de la
+   * vista), y queda seleccionada para moverla o redimensionarla en el acto.
+   * Devuelve si entró alguna.
+   */
+  async function insertImages(sources: ImageSource[], at?: { x: number; y: number }): Promise<boolean> {
+    if (sources.length === 0) return false;
+    const origin = at ?? center();
+    const uploading = sources.some((s) => s.kind === 'file' || s.src.startsWith('data:'));
+    const toastId = uploading ? toast.loading(sources.length > 1 ? 'Subiendo imágenes…' : 'Subiendo imagen…') : undefined;
+    const resolved = await Promise.all(
+      sources.map(async (s) => {
+        const r = await resolveImageSource(supabase, userId, s);
+        if (!r) return null;
+        return { ...r, width: s.kind === 'url' ? s.width : undefined, size: await measureImage(r.src) };
+      })
+    );
+    if (toastId !== undefined) toast.dismiss(toastId);
+    if (!mountedRef.current) return false;
+    const created = resolved.flatMap((r, i) => {
+      if (!r) return [];
+      const c = { x: origin.x + i * 24, y: origin.y + i * 24 };
+      const o = createImage(r.src, c, r.size, r.alt);
+      // Ancho pedido (imagen que deja el texto): mismo tamaño en pantalla.
+      if (!r.width || r.width <= 0) return [o];
+      const width = Math.round(r.width);
+      const height = Math.max(16, Math.round((o.height * width) / o.width));
+      return [{ ...o, width, height, x: Math.round(c.x - width / 2), y: Math.round(c.y - height / 2) }];
+    });
+    const failed = resolved.length - created.length;
+    if (failed > 0) {
+      toast.error(failed === 1 && resolved.length === 1 ? 'No se pudo subir la imagen. Revisa tu conexión.' : `No se pudieron subir ${failed} imágenes.`);
+    }
+    if (created.length === 0) return false;
+    const current = docRef.current;
+    commit({ ...current, objects: [...current.objects, ...created] });
+    ink.growPageTo(Math.max(...created.map((o) => o.y + o.height)) + 240);
+    if (inputModeRef.current !== 'draw') {
+      // Lo pegado queda seleccionado, listo para moverlo o redimensionarlo
+      // (y Supr, las flechas o Ctrl+D actúan sobre la imagen, no sobre el texto).
+      if (document.activeElement instanceof HTMLElement && document.activeElement.isContentEditable) document.activeElement.blur();
+      setSelectedObjectId(created[created.length - 1].id);
+      setSelectedTab(OBJECT_TAB);
+    }
+    return true;
+  }
+  const insertImagesRef = useRef(insertImages);
+  const inputModeRef = useRef(inputMode);
+  useEffect(() => {
+    insertImagesRef.current = insertImages;
+    inputModeRef.current = inputMode;
+    if (imageInsertRef) {
+      imageInsertRef.current = (sources, atClient) =>
+        insertImagesRef.current(sources, atClient ? pageApi.current?.pointAt(atClient.x, atClient.y) : undefined);
+    }
+  });
+  useEffect(
+    () => () => {
+      if (imageInsertRef) imageInsertRef.current = null;
+    },
+    [imageInsertRef]
+  );
+
+  // Ctrl+V con imágenes en cualquier punto de la página (con el cursor en el
+  // texto, con un objeto seleccionado o en «Solo dibujo»). En captura, antes
+  // que Tiptap: si lo pegado trae texto, `imagesFromTransfer` devuelve null y
+  // el editor lo pega como siempre.
+  useEffect(() => {
+    function onPaste(e: ClipboardEvent) {
+      if (e.defaultPrevented) return;
+      const target = e.target instanceof HTMLElement ? e.target : null;
+      // Campos propios (título, etiquetas, texto de una forma, diálogos).
+      if (target?.closest('input, textarea, select, dialog, [role="dialog"]')) return;
+      // Otro editor de la pantalla que no es esta página.
+      if (target?.isContentEditable && !target.closest('[data-ink-scroll]')) return;
+      const sources = imagesFromTransfer(e.clipboardData);
+      if (!sources) return;
+      e.preventDefault();
+      e.stopPropagation();
+      void insertImagesRef.current(sources);
+    }
+    window.addEventListener('paste', onPaste, true);
+    return () => window.removeEventListener('paste', onPaste, true);
+  }, []);
+
+  // Soltar imágenes (archivos o desde otra web) sobre la hoja: entran donde se sueltan.
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const carriesImages = (dt: DataTransfer | null) =>
+      !!dt && Array.from(dt.items ?? []).some((i) => i.kind === 'file' && i.type.startsWith('image/'));
+    function onDragOver(e: DragEvent) {
+      if (!carriesImages(e.dataTransfer)) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+    }
+    function onDrop(e: DragEvent) {
+      // Solo archivos: arrastrar una imagen dentro del propio texto es un
+      // movimiento de Tiptap y no debe convertirse en una copia flotante.
+      if (!Array.from(e.dataTransfer?.files ?? []).some((f) => f.type.startsWith('image/'))) return;
+      const sources = imagesFromTransfer(e.dataTransfer);
+      if (!sources) return;
+      e.preventDefault();
+      e.stopPropagation();
+      void insertImagesRef.current(sources, pageApi.current?.pointAt(e.clientX, e.clientY));
+    }
+    el.addEventListener('dragover', onDragOver, true);
+    el.addEventListener('drop', onDrop, true);
+    return () => {
+      el.removeEventListener('dragover', onDragOver, true);
+      el.removeEventListener('drop', onDrop, true);
+    };
+  }, []);
+
   // ── Selección del lazo ──────────────────────────────────────
   const deleteSelection = useCallback(() => {
     if (selection.size === 0) return;
@@ -511,7 +656,7 @@ export default function InkWorkspace({
           const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0;
           const dy = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0;
           updateObject(translateObject(selectedObject, dx, dy));
-        } else if (e.key === 'Enter' && selectedObject.type !== 'shape') {
+        } else if (e.key === 'Enter' && (selectedObject.type === 'chart' || selectedObject.type === 'cartesian')) {
           e.preventDefault();
           setDataEditorId(selectedObject.id);
         } else if (e.key === 'Enter' && selectedObject.type === 'shape') {

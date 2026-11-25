@@ -73,6 +73,7 @@ function snapEnd(a: Point, b: Point): Point {
 export function objectLabel(o: CanvasObject): string {
   if (o.type === 'shape') return o.data.text ? `${SHAPE_LABELS[o.data.kind]}: ${o.data.text}` : SHAPE_LABELS[o.data.kind];
   if (o.type === 'chart') return `Gráfica de ${CHART_LABELS[o.data.chartType].toLowerCase()}${o.data.title ? `: ${o.data.title}` : ''}`;
+  if (o.type === 'image') return o.data.alt ? `Imagen: ${o.data.alt}` : 'Imagen';
   return o.data.functions.length > 0 ? `Gráfica de función: ${o.data.functions.map((f) => `y = ${f.expression}`).join(', ')}` : 'Plano cartesiano';
 }
 
@@ -163,7 +164,10 @@ export function ObjectLayer({
       d.moved = true;
       setDraftBoth(translateObject(d.base, dx, dy));
     } else if (d.kind === 'resize') {
-      const keep = e.shiftKey || (d.base.type === 'chart' && d.base.data.chartType === 'pie');
+      // Las esquinas de una imagen conservan su proporción (con Mayús se
+      // deforma); los lados la estiran en un solo eje.
+      const keep =
+        d.base.type === 'image' ? !e.shiftKey : e.shiftKey || (d.base.type === 'chart' && d.base.data.chartType === 'pie');
       setDraftBoth({ ...d.base, ...resizeObject(d.base, d.handle, p, keep) } as CanvasObject);
     } else if (d.kind === 'rotate') {
       setDraftBoth({ ...d.base, rotation: rotationToward(d.base, p, e.shiftKey) } as CanvasObject);
@@ -263,7 +267,7 @@ export function ObjectLayer({
               if (!interactive) return;
               if (o.type === 'shape') {
                 if (!isLine(o)) onEditText(o.id);
-              } else onEdit(o.id);
+              } else if (o.type !== 'image') onEdit(o.id);
             }}
             {...sharedHandlers}
           >

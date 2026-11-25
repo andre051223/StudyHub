@@ -72,10 +72,27 @@ export function distanceToSegment(
   return Math.hypot(px - cx, py - cy);
 }
 
+/**
+ * Cajas de los trazos terminados. Los trazos son inmutables (mover, escalar o
+ * borrar crea trazos nuevos), así que el objeto sirve de clave. El borrador
+ * prueba todos los trazos de la página en cada evento del lápiz: sin la caché
+ * recorría cada vez todos sus puntos solo para descartarlos.
+ */
+const boundsCache = new WeakMap<InkStroke, Box>();
+
+export function cachedStrokeBounds(stroke: InkStroke): Box {
+  let b = boundsCache.get(stroke);
+  if (!b) {
+    b = strokeBounds(stroke);
+    boundsCache.set(stroke, b);
+  }
+  return b;
+}
+
 /** ¿Toca el círculo (x, y, radius) el trazo? Cuenta el grosor del trazo. */
 export function strokeHitTest(stroke: InkStroke, x: number, y: number, radius: number): boolean {
   const reach = radius + stroke.size / 2;
-  const b = strokeBounds(stroke);
+  const b = cachedStrokeBounds(stroke);
   if (isEmptyBox(b)) return false;
   if (x < b.minX - radius || x > b.maxX + radius || y < b.minY - radius || y > b.maxY + radius) return false;
 

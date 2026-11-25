@@ -8,6 +8,9 @@ import {
   createCartesian,
   createChart,
   createShape,
+  createImage,
+  imageBox,
+  isValidImageSrc,
   normalizeCartesianData,
   normalizeObject,
   normalizeObjectList,
@@ -338,5 +341,38 @@ describe('borrador sobre formas', () => {
     expect(res.changed).toBe(false);
     expect(res.objects).toBe(list);
     expect(eraseObjects(list, 100, 150, 5)).toEqual({ objects: [], changed: true });
+  });
+});
+
+describe('imágenes flotantes', () => {
+  it('entran con su proporción y sin pasar del tamaño máximo', () => {
+    const big = imageBox({ x: 500, y: 400 }, 2000, 1000);
+    expect(big.width).toBe(480);
+    expect(big.height).toBe(240);
+    expect(big.x + big.width / 2).toBe(500);
+    const small = imageBox({ x: 100, y: 100 }, 120, 80);
+    expect([small.width, small.height]).toEqual([120, 80]);
+  });
+
+  it('solo aceptan http(s) o data:image', () => {
+    expect(isValidImageSrc('https://ejemplo.com/a.png')).toBe(true);
+    expect(isValidImageSrc('data:image/png;base64,iVBORw0KGgo=')).toBe(true);
+    expect(isValidImageSrc('javascript:alert(1)')).toBe(false);
+    expect(isValidImageSrc('blob:https://ejemplo.com/1')).toBe(false);
+    expect(isValidImageSrc('data:text/html;base64,PGI+')).toBe(false);
+  });
+
+  it('se validan al llegar de la base y no las toca el borrador', () => {
+    const img = createImage('https://ejemplo.com/a.png', { x: 200, y: 200 }, { width: 400, height: 300 }, 'Mapa');
+    expect(normalizeObject(JSON.parse(JSON.stringify(img)))).toEqual(img);
+    expect(normalizeObject({ ...img, data: { ...img.data, src: 'javascript:x' } })).toBeNull();
+    expect(eraseObjects([img], 200, 200, 20).changed).toBe(false);
+    expect(objectsSearchText([img])).toBe('Mapa');
+  });
+
+  it('las esquinas conservan la proporción al redimensionar', () => {
+    const img = createImage('https://ejemplo.com/a.png', { x: 200, y: 200 }, { width: 400, height: 200 });
+    const r = resizeObject(img, 'se', { x: img.x + 600, y: img.y + 50 }, true);
+    expect(r.width / r.height).toBeCloseTo(2, 2);
   });
 });

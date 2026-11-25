@@ -11,6 +11,7 @@ import {
   Columns3,
   Image as ImageIcon,
   Minus,
+  Move,
   Quote,
   Rows3,
   Table as TableIcon,
@@ -182,6 +183,33 @@ export function TableToolbar({ editor }: { editor: Editor }) {
         className={cn(BTN, text, 'text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/15')}
       >
         <Trash2 size={15} /> Eliminar tabla
+      </button>
+    </div>
+  );
+}
+
+/**
+ * Pestaña contextual «Imagen» para una imagen dentro del texto (las de páginas
+ * anteriores a las imágenes flotantes). Dentro del texto no se mueve ni se
+ * redimensiona: «Hacer flotante» la convierte en objeto de la hoja, en el
+ * mismo sitio y al mismo tamaño.
+ */
+export function InlineImageToolbar({ editor, onFloat }: { editor: Editor; onFloat: () => void }) {
+  const text = 'gap-1.5 px-2 text-sm';
+  return (
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-2">
+      <RibbonButton label="Hacer flotante para moverla y redimensionarla" onClick={onFloat} className={text}>
+        <Move size={16} /> Hacer flotante
+      </RibbonButton>
+      <span className="text-meta px-1">Así podrás moverla y cambiar su tamaño libremente.</span>
+      <Divider />
+      <button
+        type="button"
+        onMouseDown={keepFocus}
+        onClick={() => editor.chain().focus().deleteSelection().run()}
+        className={cn(BTN, text, 'text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/15')}
+      >
+        <Trash2 size={15} /> Eliminar imagen
       </button>
     </div>
   );

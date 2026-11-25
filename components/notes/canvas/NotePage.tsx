@@ -16,7 +16,7 @@ import { pageTouchAction, routePointer, type InputMode } from '@/lib/ink/input';
 import { clamp, momentumStep, PAN_SLOP_PX, pushSample, releaseVelocity, type PanSample, type Velocity } from '@/lib/ink/pan';
 import { newInkId } from '@/lib/ink/ids';
 import { MARGIN_X, PAPER_PALETTE, paperBackground } from '../paper';
-import { canvasResolution, drawStroke, prepareCanvas } from './render';
+import { canvasResolution, drawStroke, paintLayer, prepareCanvas, type PaintedLayer } from './render';
 import type { CanvasDoc } from './useCanvasPersistence';
 import type { InkSettings } from './useInkSettings';
 
@@ -64,6 +64,8 @@ interface Props {
 export interface NotePageHandle {
   /** Centro de la zona visible de la página, en coordenadas lógicas. */
   visibleCenter: () => { x: number; y: number };
+  /** Punto de la pantalla en coordenadas lógicas de la página (p. ej. donde se suelta una imagen). */
+  pointAt: (clientX: number, clientY: number) => { x: number; y: number };
 }
 
 /** Tras soltar el lápiz quieto, la oferta de convertir en forma dura esto. */
@@ -95,7 +97,17 @@ type Interaction =
       holdAt: { x: number; y: number };
       held: boolean;
     }
-  | { kind: 'erase'; pointerId: number; whole: boolean; working: InkStroke[]; workingObjects: CanvasObject[]; changed: boolean }
+  | {
+      kind: 'erase';
+      pointerId: number;
+      whole: boolean;
+      working: InkStroke[];
+      workingObjects: CanvasObject[];
+      changed: boolean;
+      /** Último punto borrado: el borrador barre el tramo hasta el siguiente. */
+      lastX: number;
+      lastY: number;
+    }
   | { kind: 'lasso'; pointerId: number; polygon: number[] }
   | { kind: 'move'; pointerId: number; startX: number; startY: number; base: InkStroke[]; baseObjects: CanvasObject[] }
   | {
@@ -324,6 +336,15 @@ export function NotePage({
           y: Math.max(40, (cy - p.top) / scaleRef.current),
         };
       },
+      pointAt(clientX: number, clientY: number) {
+        const page = pageRef.current;
+        if (!page) return { x: PAGE_WIDTH / 2, y: 300 };
+        const p = page.getBoundingClientRect();
+        return {
+          x: Math.min(PAGE_WIDTH - 40, Math.max(40, (clientX - p.left) / scaleRef.current)),
+          y: Math.max(40, (clientY - p.top) / scaleRef.current),
+        };
+      },
     }),
     []
   );
@@ -355,18 +376,54 @@ export function NotePage({
   }, [growPageTo]);
 
   // ── Capas estáticas ─────────────────────────────────────────
+  // Se repinta solo la zona de los trazos que cambiaron (`paintLayer`). Al
+  // borrar, la lista de trazos cambia en cada movimiento del lápiz: antes eso
+  // era un render de React y un repintado completo de las dos capas por
+  // evento, y en tablet el borrador se quedaba muy por detrás del lápiz.
   const resolution = canvasResolution(PAGE_WIDTH, pageHeight, renderScale);
-  useEffect(() => {
-    const ink = inkCanvas.current && prepareCanvas(inkCanvas.current, PAGE_WIDTH, pageHeight, resolution);
-    const hl = highlightCanvas.current && prepareCanvas(highlightCanvas.current, PAGE_WIDTH, pageHeight, resolution);
-    for (const s of strokes) {
-      if (s.tool === 'highlighter') {
-        if (hl) drawStroke(hl, s);
-      } else if (ink) {
-        drawStroke(ink, s);
-      }
+  const resolutionRef = useRef(resolution);
+  const inkLayer = useRef<PaintedLayer | null>(null);
+  const highlightLayer = useRef<PaintedLayer | null>(null);
+  const staticFrame = useRef<number | null>(null);
+
+  const paintStatic = useCallback((all: InkStroke[], height: number, res: number) => {
+    const ink: InkStroke[] = [];
+    const hl: InkStroke[] = [];
+    for (const s of all) (s.tool === 'highlighter' ? hl : ink).push(s);
+    if (inkCanvas.current) inkLayer.current = paintLayer(inkCanvas.current, inkLayer.current, ink, PAGE_WIDTH, height, res);
+    if (highlightCanvas.current) {
+      highlightLayer.current = paintLayer(highlightCanvas.current, highlightLayer.current, hl, PAGE_WIDTH, height, res);
     }
-  }, [strokes, pageHeight, resolution]);
+  }, []);
+
+  /** Lo que deben mostrar las capas estáticas ahora mismo. */
+  const shownStrokes = useCallback((): InkStroke[] => {
+    const act = interaction.current;
+    if (act?.kind === 'erase') return act.working;
+    return previewRef.current?.strokes ?? latest.current.doc.strokes;
+  }, []);
+
+  /** Repinta las capas estáticas en el próximo fotograma (una vez por fotograma). */
+  const requestStatic = useCallback(() => {
+    if (staticFrame.current !== null) return;
+    staticFrame.current = requestAnimationFrame(() => {
+      staticFrame.current = null;
+      paintStatic(shownStrokes(), latest.current.pageHeight, resolutionRef.current);
+    });
+  }, [paintStatic, shownStrokes]);
+
+  useEffect(() => {
+    resolutionRef.current = resolution;
+    const act = interaction.current;
+    paintStatic(act?.kind === 'erase' ? act.working : strokes, pageHeight, resolution);
+  }, [strokes, pageHeight, resolution, paintStatic]);
+
+  useEffect(
+    () => () => {
+      if (staticFrame.current !== null) cancelAnimationFrame(staticFrame.current);
+    },
+    []
+  );
 
   // ── Trazo en curso / cursor del borrador / lazo ─────────────
   const drawLive = useCallback(() => {
@@ -457,13 +514,13 @@ export function NotePage({
   }, []);
 
   // ── Coordenadas ─────────────────────────────────────────────
-  function toLogical(clientX: number, clientY: number) {
-    const rect = pageRef.current!.getBoundingClientRect();
+  function toLogical(clientX: number, clientY: number, rect: DOMRect = pageRef.current!.getBoundingClientRect()) {
     return { x: (clientX - rect.left) / scaleRef.current, y: (clientY - rect.top) / scaleRef.current };
   }
 
-  function triple(e: PointerEvent | React.PointerEvent): Triple {
-    const { x, y } = toLogical(e.clientX, e.clientY);
+  /** `rect`: la caja de la hoja, medida una vez por evento y no por cada muestra agrupada. */
+  function triple(e: PointerEvent | React.PointerEvent, rect?: DOMRect): Triple {
+    const { x, y } = toLogical(e.clientX, e.clientY, rect);
     // Solo el lápiz informa presión real; ratón y dedo, 0,5 constante.
     const pressure = e.pointerType === 'pen' ? clampPressure(e.pressure || 0.5) : 0.5;
     return [x, y, pressure];
@@ -500,6 +557,9 @@ export function NotePage({
     if (holdTimer.current) clearTimeout(holdTimer.current);
     setPreview(null);
     requestLive();
+    // Un borrado descartado ya estaba pintado en el lienzo (sin React): se
+    // vuelve a pintar el documento tal como está.
+    requestStatic();
   }
 
   // ── Desplazamiento con el dedo ──────────────────────────────
@@ -613,8 +673,10 @@ export function NotePage({
         working: d.strokes,
         workingObjects: d.objects,
         changed: false,
+        lastX: p[0],
+        lastY: p[1],
       };
-      eraseAt(p[0], p[1]);
+      eraseAt(p[0], p[1], true);
     } else if (isInkTool(tool)) {
       interaction.current = { kind: 'ink', pointerId: e.pointerId, tool, points: [p], holdAt: { x: p[0], y: p[1] }, held: false };
       armHold();
@@ -628,20 +690,47 @@ export function NotePage({
     requestLive();
   }
 
-  function eraseAt(x: number, y: number) {
+  /**
+   * Borra en (x, y) y en el tramo desde el punto anterior: con el lápiz rápido
+   * dos eventos seguidos pueden quedar más lejos que el diámetro del borrador
+   * y el trazo de en medio se salvaba.
+   *
+   * Los trazos se repintan directamente en el lienzo, una vez por fotograma
+   * (`requestStatic`), sin pasar por React. Solo si se borra una forma se
+   * actualiza la vista previa (la capa de objetos es de React).
+   */
+  function eraseAt(x: number, y: number, first = false) {
     const act = interaction.current;
     if (act?.kind !== 'erase') return;
     const r = latest.current.settings.eraserSize / 2;
-    const res = act.whole ? eraseWholeStrokes(act.working, x, y, r) : eraseArea(act.working, x, y, r, newInkId);
-    // Las formas no se pueden partir: con cualquiera de los dos borradores se
-    // quitan enteras al tocar su contorno (o su interior si tienen relleno).
-    const objs = eraseObjects(act.workingObjects, x, y, r);
-    if (res.changed || objs.changed) {
-      act.working = res.strokes;
-      act.workingObjects = objs.objects;
-      act.changed = true;
-      setPreview({ strokes: res.strokes, objects: objs.objects });
+    const step = Math.max(1, r * 0.6);
+    const dist = first ? 0 : Math.hypot(x - act.lastX, y - act.lastY);
+    const steps = Math.min(64, Math.ceil(dist / step));
+    let strokesChanged = false;
+    let objectsChanged = false;
+    for (let i = steps === 0 ? 0 : 1; i <= steps; i++) {
+      const t = steps === 0 ? 1 : i / steps;
+      const px = act.lastX + (x - act.lastX) * t;
+      const py = act.lastY + (y - act.lastY) * t;
+      const res = act.whole ? eraseWholeStrokes(act.working, px, py, r) : eraseArea(act.working, px, py, r, newInkId);
+      // Las formas no se pueden partir: con cualquiera de los dos borradores se
+      // quitan enteras al tocar su contorno (o su interior si tienen relleno).
+      const objs = eraseObjects(act.workingObjects, px, py, r);
+      if (res.changed) {
+        act.working = res.strokes;
+        strokesChanged = true;
+      }
+      if (objs.changed) {
+        act.workingObjects = objs.objects;
+        objectsChanged = true;
+      }
     }
+    act.lastX = x;
+    act.lastY = y;
+    if (!strokesChanged && !objectsChanged) return;
+    act.changed = true;
+    if (objectsChanged) setPreview({ strokes: act.working, objects: act.workingObjects });
+    else requestStatic();
   }
 
   /**
@@ -820,9 +909,10 @@ export function NotePage({
 
     const events = typeof e.nativeEvent.getCoalescedEvents === 'function' ? e.nativeEvent.getCoalescedEvents() : [];
     const samples = events.length > 0 ? events : [e.nativeEvent];
+    const rect = pageRef.current!.getBoundingClientRect();
 
     if (act.kind === 'ink') {
-      for (const ev of samples) act.points.push(triple(ev));
+      for (const ev of samples) act.points.push(triple(ev, rect));
       const lastPoint = act.points[act.points.length - 1];
       if (Math.hypot(lastPoint[0] - act.holdAt.x, lastPoint[1] - act.holdAt.y) * scaleRef.current > HOLD_TOLERANCE) {
         act.holdAt = { x: lastPoint[0], y: lastPoint[1] };
@@ -831,12 +921,12 @@ export function NotePage({
       }
     } else if (act.kind === 'erase') {
       for (const ev of samples) {
-        const [x, y] = triple(ev);
+        const [x, y] = triple(ev, rect);
         eraseAt(x, y);
       }
     } else if (act.kind === 'lasso') {
       for (const ev of samples) {
-        const [x, y] = triple(ev);
+        const [x, y] = triple(ev, rect);
         act.polygon.push(x, y);
       }
     } else if (act.kind === 'move') {
@@ -857,7 +947,7 @@ export function NotePage({
         objects: applyToSelection(latest.current.doc.objects, act.baseObjects, (o) => scaleObject(o, factor, act.originX, act.originY)),
       });
     }
-    const [hx, hy] = triple(e);
+    const [hx, hy] = triple(e, rect);
     hover.current = { x: hx, y: hy };
     requestLive();
   }

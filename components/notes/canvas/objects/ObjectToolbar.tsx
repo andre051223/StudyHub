@@ -8,6 +8,7 @@ import {
   Grid3x3,
   PaintBucket,
   Pencil,
+  Ratio,
   RotateCw,
   SendToBack,
   Shapes,
@@ -16,7 +17,7 @@ import {
   Type,
 } from 'lucide-react';
 import type { CanvasObject, LineStyle, ShapeKind } from '@/lib/types';
-import { LINE_STYLES, LINE_STYLE_LABELS, MAX_STROKE_WIDTH, MIN_STROKE_WIDTH, SHAPE_KINDS, SHAPE_LABELS, isLineKind } from '@/lib/canvas/objects';
+import { LINE_STYLES, LINE_STYLE_LABELS, MAX_STROKE_WIDTH, MIN_OBJECT_SIZE, MIN_STROKE_WIDTH, SHAPE_KINDS, SHAPE_LABELS, isLineKind } from '@/lib/canvas/objects';
 import { arrowHeadPath, dashArray, shapePath } from '@/lib/canvas/shapes';
 import { normalizeRotation } from '@/lib/canvas/transform';
 import { cn } from '@/lib/utils';
@@ -176,6 +177,34 @@ export function ObjectToolbar({ object, onChange, onDuplicate, onDelete, onArran
       </button>
     </>
   );
+
+  if (object.type === 'image') {
+    const { naturalWidth: nw, naturalHeight: nh } = object.data;
+    const ratioKnown = nw > 0 && nh > 0;
+    // Vuelve a la proporción de la imagen conservando el ancho y el centro.
+    const restoreRatio = () => {
+      const height = Math.max(MIN_OBJECT_SIZE, Math.round((object.width * nh) / nw));
+      onChange({ ...object, height, y: Math.round(object.y + (object.height - height) / 2) });
+    };
+    return (
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-2">
+        <span className="text-xs font-medium text-[var(--color-text-soft)] px-1">Imagen</span>
+        <Group label="Tamaño">
+          <RibbonButton
+            label="Restablecer la proporción original"
+            onClick={restoreRatio}
+            disabled={!ratioKnown || Math.abs(object.width / object.height - nw / nh) < 0.005}
+            className={text}
+          >
+            <Ratio size={16} /> Proporción original
+          </RibbonButton>
+        </Group>
+        <span className="hidden pointer-fine:inline text-meta px-1">Arrastra las esquinas para redimensionar (Mayús deforma).</span>
+        <Divider />
+        {common}
+      </div>
+    );
+  }
 
   if (object.type !== 'shape') {
     return (

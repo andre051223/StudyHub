@@ -3,6 +3,7 @@ import type { InkStroke } from '@/lib/types';
 import { toTriples } from '@/lib/ink/points';
 import { calligraphyOutline } from '@/lib/ink/calligraphy';
 import { freehandOptions } from '@/lib/ink/tools';
+import { boxesIntersect, strokeBounds, type Box } from '@/lib/ink/geometry';
 
 /**
  * Dibujo de trazos sobre <canvas>. Separado del componente para que la capa
@@ -124,6 +125,116 @@ export function prepareCanvas(
   if (clear) ctx.clearRect(0, 0, w, h);
   ctx.setTransform(resolution, 0, 0, resolution, 0, 0);
   return ctx;
+}
+
+// ── Capas estáticas con repintado parcial ─────────────────────
+
+/** Lo pintado en una capa estática, para repintar solo lo que cambió. */
+export interface PaintedLayer {
+  strokes: InkStroke[];
+  width: number;
+  height: number;
+  resolution: number;
+}
+
+const paintBoundsCache = new WeakMap<InkStroke, Box>();
+
+/**
+ * Zona que puede manchar un trazo: su caja más un margen para el contorno de
+ * perfect-freehand (puede pasar del grosor nominal) y la pluma caligráfica.
+ */
+function paintBounds(stroke: InkStroke): Box {
+  let b = paintBoundsCache.get(stroke);
+  if (!b) {
+    const raw = strokeBounds(stroke);
+    const pad = stroke.size + 4;
+    b = { minX: raw.minX - pad, minY: raw.minY - pad, maxX: raw.maxX + pad, maxY: raw.maxY + pad };
+    paintBoundsCache.set(stroke, b);
+  }
+  return b;
+}
+
+/** Caja de los trazos que entraron o salieron de la lista; null si no cambió ninguno. */
+function changedArea(before: InkStroke[], after: InkStroke[]): Box | null {
+  const was = new Set(before);
+  const is = new Set(after);
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  const add = (s: InkStroke) => {
+    const b = paintBounds(s);
+    if (b.minX < minX) minX = b.minX;
+    if (b.minY < minY) minY = b.minY;
+    if (b.maxX > maxX) maxX = b.maxX;
+    if (b.maxY > maxY) maxY = b.maxY;
+  };
+  for (const s of before) if (!is.has(s)) add(s);
+  for (const s of after) if (!was.has(s)) add(s);
+  return maxX >= minX && maxY >= minY ? { minX, minY, maxX, maxY } : null;
+}
+
+/** Si la zona sucia pasa de esta fracción de la hoja, se repinta entera. */
+const FULL_REPAINT_FRACTION = 0.5;
+
+/**
+ * Pinta `strokes` en la capa. Si el lienzo es el mismo de la vez anterior,
+ * solo se limpia y se repinta la zona de los trazos que entraron o salieron
+ * (con todos los que la tocan, en su orden): borrar un trazo en una página
+ * llena ya no obliga a limpiar un lienzo de hasta 16 Mpx y redibujar cada
+ * trazo en cada movimiento del lápiz.
+ */
+export function paintLayer(
+  canvas: HTMLCanvasElement,
+  prev: PaintedLayer | null,
+  strokes: InkStroke[],
+  width: number,
+  height: number,
+  resolution: number
+): PaintedLayer {
+  const next: PaintedLayer = { strokes, width, height, resolution };
+  const w = Math.max(1, Math.round(width * resolution));
+  const h = Math.max(1, Math.round(height * resolution));
+  const same =
+    prev !== null &&
+    prev.width === width &&
+    prev.height === height &&
+    prev.resolution === resolution &&
+    canvas.width === w &&
+    canvas.height === h;
+
+  if (same && prev.strokes === strokes) return next;
+
+  const d = same ? changedArea(prev.strokes, strokes) : null;
+  if (same && !d) return next;
+
+  if (!d || (d.maxX - d.minX) * (d.maxY - d.minY) > width * height * FULL_REPAINT_FRACTION) {
+    const ctx = prepareCanvas(canvas, width, height, resolution);
+    if (ctx) for (const s of strokes) drawStroke(ctx, s);
+    return next;
+  }
+
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return next;
+  // Rectángulo en píxeles enteros del lienzo: los bordes no quedan a medio
+  // pixel (sin costuras) y lo que se limpia es exactamente lo que se repinta.
+  const x0 = Math.max(0, Math.floor(d.minX * resolution));
+  const y0 = Math.max(0, Math.floor(d.minY * resolution));
+  const x1 = Math.min(w, Math.ceil(d.maxX * resolution));
+  const y1 = Math.min(h, Math.ceil(d.maxY * resolution));
+  if (x1 <= x0 || y1 <= y0) return next;
+  const region: Box = { minX: x0 / resolution, minY: y0 / resolution, maxX: x1 / resolution, maxY: y1 / resolution };
+
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(x0, y0, x1 - x0, y1 - y0);
+  ctx.beginPath();
+  ctx.rect(x0, y0, x1 - x0, y1 - y0);
+  ctx.clip();
+  ctx.setTransform(resolution, 0, 0, resolution, 0, 0);
+  for (const s of strokes) if (boxesIntersect(paintBounds(s), region)) drawStroke(ctx, s);
+  ctx.restore();
+  return next;
 }
 
 /**

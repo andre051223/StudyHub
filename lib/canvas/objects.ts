@@ -3,6 +3,7 @@ import type {
   CartesianData,
   ChartData,
   ChartType,
+  ImageData,
   LineStyle,
   ShapeData,
   ShapeKind,
@@ -10,7 +11,7 @@ import type {
 import { newInkId } from '../ink/ids';
 
 /**
- * Objetos de la página (formas y gráficas, Fase 6): valores por defecto,
+ * Objetos de la página (formas, gráficas e imágenes): valores por defecto,
  * validación de lo que llega de la base y texto para la búsqueda.
  * Funciones puras; se prueban en `canvas.test.ts`.
  */
@@ -128,6 +129,50 @@ export function createCartesian(center: { x: number; y: number }, withFunction =
   };
 }
 
+/** Lado mayor con el que entra una imagen nueva (unidades lógicas; la hoja mide 960). */
+export const IMAGE_MAX_INSERT = 480;
+/** Hasta aquí se guarda una imagen incrustada (`data:`) cuando no se pudo subir. */
+export const MAX_IMAGE_DATA_URL = 1_500_000;
+const MAX_IMAGE_URL = 4096;
+const MAX_IMAGE_ALT = 200;
+const IMAGE_DATA_URL = /^data:image\/(png|jpe?g|gif|webp|avif|bmp|svg\+xml);base64,[a-z0-9+/=\s]+$/i;
+
+/** Fuente de imagen aceptable: http(s) o `data:image/…;base64`. Nunca `javascript:` ni `blob:`. */
+export function isValidImageSrc(src: unknown): src is string {
+  if (typeof src !== 'string' || !src) return false;
+  if (src.startsWith('data:')) return src.length <= MAX_IMAGE_DATA_URL && IMAGE_DATA_URL.test(src);
+  if (src.length > MAX_IMAGE_URL) return false;
+  try {
+    const url = new URL(src);
+    return url.protocol === 'https:' || url.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Caja de una imagen nueva centrada en `center`: conserva su proporción y
+ * cabe en `max` (las pequeñas entran a su tamaño real).
+ */
+export function imageBox(center: { x: number; y: number }, naturalWidth: number, naturalHeight: number, max = IMAGE_MAX_INSERT) {
+  const w0 = naturalWidth > 0 ? naturalWidth : max;
+  const h0 = naturalHeight > 0 ? naturalHeight : max * 0.75;
+  const k = Math.min(1, max / Math.max(w0, h0));
+  const width = Math.max(MIN_OBJECT_SIZE, Math.round(w0 * k));
+  const height = Math.max(MIN_OBJECT_SIZE, Math.round(h0 * k));
+  return { x: Math.round(center.x - width / 2), y: Math.round(center.y - height / 2), width, height };
+}
+
+export function createImage(
+  src: string,
+  center: { x: number; y: number },
+  natural: { width: number; height: number },
+  alt = ''
+): CanvasObject {
+  const data: ImageData = { src, alt: alt.slice(0, MAX_IMAGE_ALT), naturalWidth: natural.width, naturalHeight: natural.height };
+  return { id: newInkId(), type: 'image', rotation: 0, ...imageBox(center, natural.width, natural.height), data };
+}
+
 // ── Validación ─────────────────────────────────────────────────
 
 function num(v: unknown, fallback: number, min = -Infinity, max = Infinity): number {
@@ -242,6 +287,21 @@ export function normalizeObject(raw: unknown): CanvasObject | null {
       return { ...box, type: 'chart', data: normalizeChartData(data) };
     case 'cartesian':
       return { ...box, type: 'cartesian', data: normalizeCartesianData(data) };
+    case 'image': {
+      if (!isValidImageSrc(data.src)) return null;
+      return {
+        ...box,
+        type: 'image',
+        width: Math.max(MIN_OBJECT_SIZE, box.width),
+        height: Math.max(MIN_OBJECT_SIZE, box.height),
+        data: {
+          src: data.src,
+          alt: str(data.alt, MAX_IMAGE_ALT),
+          naturalWidth: num(data.naturalWidth, 0, 0, 1e5),
+          naturalHeight: num(data.naturalHeight, 0, 0, 1e5),
+        },
+      };
+    }
     default:
       return null;
   }
@@ -271,6 +331,8 @@ export function objectsSearchText(objects: CanvasObject[]): string {
       if (o.data.text.trim()) parts.push(o.data.text.trim());
     } else if (o.type === 'chart') {
       parts.push(o.data.title, ...o.data.series.map((s) => s.name), ...o.data.rows.map((r) => r.label));
+    } else if (o.type === 'image') {
+      parts.push(o.data.alt);
     } else {
       parts.push(...o.data.functions.map((f) => `y = ${f.expression}`));
     }

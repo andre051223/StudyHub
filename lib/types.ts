@@ -326,6 +326,16 @@ export interface CartesianData {
   functions: { expression: string; color: string }[];
 }
 
+/** Imagen pegada o insertada en la hoja: flota sobre el texto, se mueve y se redimensiona. */
+export interface ImageData {
+  /** URL pública (almacenamiento `notes-images` o web) o, sin conexión, `data:image/…`. */
+  src: string;
+  alt: string;
+  /** Tamaño original en píxeles, para volver a la proporción de la imagen. */
+  naturalWidth: number;
+  naturalHeight: number;
+}
+
 interface CanvasObjectBase {
   id: string;
   /** Caja sin rotar, en coordenadas lógicas de la página. */
@@ -345,7 +355,8 @@ interface CanvasObjectBase {
 export type CanvasObject =
   | (CanvasObjectBase & { type: 'shape'; data: ShapeData })
   | (CanvasObjectBase & { type: 'chart'; data: ChartData })
-  | (CanvasObjectBase & { type: 'cartesian'; data: CartesianData });
+  | (CanvasObjectBase & { type: 'cartesian'; data: CartesianData })
+  | (CanvasObjectBase & { type: 'image'; data: ImageData });
 
 export type CanvasObjectType = CanvasObject['type'];
 
