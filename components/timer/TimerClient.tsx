@@ -2,24 +2,27 @@
 
 import { memo, useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
-import { Play, Pause, Square, PictureInPicture2, Target, X, Coffee, SkipForward } from 'lucide-react';
+import { Play, Pause, Square, PictureInPicture2, Target, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { updateSessionAction } from '@/app/(app)/timer/actions';
-import type { Category, OpenTask, PomodoroSettings, StudySession, TaskQuadrant } from '@/lib/types';
+import type { Category, OpenTask, StudySession, TaskQuadrant, TimerMode } from '@/lib/types';
 import { formatMinutes, type FocusRatingKey, type StatsSession } from '@/lib/stats';
-import { MIN_TIMER_MINUTES, MAX_TIMER_MINUTES } from '@/lib/models/SessionModel';
+import { MIN_TIMER_MINUTES, MAX_DEEP_WORK_MINUTES } from '@/lib/models/SessionModel';
 import { formatDuration, getCircumference } from '@/lib/utils';
 import { SessionHistory } from './SessionHistory';
 import { SessionForm } from './SessionForm';
 import { StudyStats } from './StudyStats';
 import { StudyGoals } from './StudyGoals';
 import { FocusRatingPicker } from './focusRating';
-import { useTimer, useTimerClock } from './TimerProvider';
+import { TIMER_MODE_LABELS, useTimer, useTimerClock } from './TimerProvider';
 
-// Rango del selector de duración del temporizador (en minutos). Vive en el
-// modelo para que la UI y la validación de servidor no puedan divergir.
+// Rango del selector de «Trabajo profundo» (en minutos). Vive en el modelo
+// para que la UI y la validación de servidor no puedan divergir.
 const MIN_DURATION = MIN_TIMER_MINUTES;
-const MAX_DURATION = MAX_TIMER_MINUTES;
+const MAX_DURATION = MAX_DEEP_WORK_MINUTES;
+
+/** Modos del selector, en orden. El Pomodoro se retiró (solo queda en el historial). */
+const TIMER_MODES: TimerMode[] = ['simple', 'stopwatch'];
 
 /** Sesión del historial: la fila completa más la categoría incrustada. */
 type HistorySession = StudySession & { category?: { name: string; color: string } | null };
@@ -31,12 +34,6 @@ const TASK_GROUPS: { quadrant: TaskQuadrant; label: string }[] = [
   { quadrant: 'urgent_not_important', label: 'Delegar' },
   { quadrant: 'not_urgent_not_important', label: 'Eliminar' },
 ];
-
-const MODE_LABELS: Record<'simple' | 'stopwatch' | 'pomodoro', string> = {
-  simple: 'Temporizador',
-  stopwatch: 'Cronómetro',
-  pomodoro: 'Pomodoro',
-};
 
 /** Proyección de una sesión completa a la forma mínima de las estadísticas. */
 function toStatsSession(s: StudySession): StatsSession {
@@ -84,11 +81,7 @@ export function TimerClient({
     state,
     setState,
     totalDuration,
-    phaseLabel,
-    awaitingBreak,
-    startLabel,
-    pomodoro,
-    setPomodoro,
+    modeLabel,
     pendingRating,
     setPendingRating,
     pipOpen,
@@ -97,7 +90,6 @@ export function TimerClient({
     pause: handlePause,
     resume: handleResume,
     stop: handleStop,
-    skipBreak: handleSkipBreak,
     changeMode: handleModeChange,
     onSessionSaved,
   } = useTimer();
@@ -185,8 +177,6 @@ export function TimerClient({
   }
 
   const isStopwatch = state.mode === 'stopwatch';
-  const isPomodoro = state.mode === 'pomodoro';
-  const isRest = isPomodoro && state.phase !== 'focus';
   const idle = !state.isRunning && !state.isPaused;
   const displaySeconds = isStopwatch
     ? secondsLeft // tiempo transcurrido
@@ -195,16 +185,13 @@ export function TimerClient({
     : secondsLeft;
   // Relleno del anillo:
   // - Cronómetro: sin meta fija, el anillo se muestra completo.
-  // - Temporizador en reposo: refleja la duración elegida con el slider
-  //   (proporción sobre el máximo de 120 min).
-  // - Pomodoro en reposo: vacío, porque la fase aún no ha empezado.
-  // - En marcha: avance del tramo.
+  // - Trabajo profundo en reposo: refleja la duración elegida con el slider
+  //   (proporción sobre el máximo de 45 min).
+  // - En marcha: avance de la sesión.
   const progress = isStopwatch
     ? 1
     : idle
-    ? isPomodoro
-      ? 0
-      : state.durationMinutes / MAX_DURATION
+    ? state.durationMinutes / MAX_DURATION
     : totalDuration > 0
     ? (totalDuration - displaySeconds) / totalDuration
     : 0;
@@ -213,11 +200,10 @@ export function TimerClient({
   const strokeDashoffset = circumference * (1 - progress);
 
   // Contraste entre lo estimado y lo llevado en la tarea elegida (migración
-  // 009). Se suma el tiempo del tramo en curso —sin contar descansos— para
-  // que el aviso llegue mientras aún se puede reaccionar, y no al día
-  // siguiente al abrir el Kanban.
+  // 009). Se suma el tiempo de la sesión en curso para que el aviso llegue
+  // mientras aún se puede reaccionar, y no al día siguiente al abrir el Kanban.
   const selectedTask = openTasks.find((t) => t.id === state.taskId) ?? null;
-  const liveSeconds = idle || isRest ? 0 : isStopwatch ? secondsLeft : totalDuration - secondsLeft;
+  const liveSeconds = idle ? 0 : isStopwatch ? secondsLeft : totalDuration - secondsLeft;
   const taskProgress =
     selectedTask?.estimated_minutes != null
       ? (() => {
@@ -230,7 +216,9 @@ export function TimerClient({
   return (
     <div className="max-w-4xl mx-auto px-6 py-8">
       {/* Timer card */}
-      <div className="bg-[var(--color-surface)] rounded-2xl p-8 shadow-[var(--shadow-card)] mb-6">
+      <div className="relative overflow-hidden bg-[var(--color-surface)] rounded-2xl p-8 shadow-[var(--shadow-card)] mb-6">
+        {/* «Piano» de pista: el único en toda la app. */}
+        <div className="piano-strip absolute inset-x-0 top-0" aria-hidden />
         <div className="flex flex-col lg:flex-row gap-8 items-center">
           {/* Circular timer */}
           <div className="flex flex-col items-center gap-4">
@@ -249,9 +237,7 @@ export function TimerClient({
                   cy="110"
                   r={radius}
                   fill="none"
-                  // Los descansos se pintan en gris: el verde de marca señala
-                  // el tiempo que cuenta como estudio.
-                  stroke={isRest ? 'var(--color-gray-mid)' : 'var(--color-primary)'}
+                  stroke="var(--color-primary)"
                   strokeWidth="10"
                   strokeLinecap="round"
                   strokeDasharray={circumference}
@@ -260,61 +246,29 @@ export function TimerClient({
                 />
               </svg>
               <div className="absolute inset-0 flex flex-col items-center justify-center">
-                <span className="text-4xl font-bold text-[var(--color-text)] tabular-nums">
+                <span className="figure-display text-5xl text-[var(--color-text)]">
                   {formatDuration(displaySeconds)}
                 </span>
-                <span className="text-sm text-[var(--color-text-soft)] mt-1">{phaseLabel}</span>
+                <span className="text-sm text-[var(--color-text-soft)] mt-1">{modeLabel}</span>
               </div>
             </div>
-
-            {/* Bloques completados en la tanda actual. */}
-            {isPomodoro && (
-              <div
-                className="flex items-center gap-1.5"
-                aria-label={`${state.cyclesDone} de ${pomodoro.cyclesBeforeLongBreak} bloques completados`}
-              >
-                {Array.from({ length: pomodoro.cyclesBeforeLongBreak }, (_, i) => (
-                  <span
-                    key={i}
-                    aria-hidden
-                    className={`w-2 h-2 rounded-full transition-colors ${
-                      i < state.cyclesDone % pomodoro.cyclesBeforeLongBreak ||
-                      (state.cyclesDone > 0 && state.cyclesDone % pomodoro.cyclesBeforeLongBreak === 0)
-                        ? 'bg-[var(--color-primary)]'
-                        : 'bg-[var(--color-gray-border)]'
-                    }`}
-                  />
-                ))}
-              </div>
-            )}
 
             {/* Controls */}
             <div className="flex items-center gap-3">
               {!state.isRunning ? (
-                <>
-                  <button
-                    onClick={handleStart}
-                    className="flex items-center gap-2 px-6 py-3 bg-[var(--color-primary)] text-white font-semibold rounded-xl hover:bg-[var(--color-primary-dark)] transition-all hover:-translate-y-0.5"
-                  >
-                    {awaitingBreak ? <Coffee size={18} /> : <Play size={18} />}
-                    {startLabel}
-                  </button>
-                  {awaitingBreak && (
-                    <button
-                      onClick={handleSkipBreak}
-                      className="flex items-center gap-2 px-5 py-3 border border-[var(--color-gray-border)] text-[var(--color-text-soft)] font-medium rounded-xl hover:bg-[var(--color-gray-light)] transition-colors"
-                    >
-                      <SkipForward size={16} />
-                      Siguiente bloque
-                    </button>
-                  )}
-                </>
+                <button
+                  onClick={handleStart}
+                  className="flex items-center gap-2 px-6 py-3 bg-[var(--color-primary)] text-[var(--color-on-primary)] font-display font-semibold rounded-xl hover:bg-[var(--color-primary-dark)] transition-all hover:-translate-y-0.5"
+                >
+                  <Play size={18} />
+                  Iniciar
+                </button>
               ) : (
                 <>
                   {state.isPaused ? (
                     <button
                       onClick={handleResume}
-                      className="flex items-center gap-2 px-5 py-2.5 bg-[var(--color-primary)] text-white font-medium rounded-xl hover:bg-[var(--color-primary-dark)] transition-colors"
+                      className="flex items-center gap-2 px-5 py-2.5 bg-[var(--color-primary)] text-[var(--color-on-primary)] font-display font-semibold rounded-xl hover:bg-[var(--color-primary-dark)] transition-colors"
                     >
                       <Play size={16} />
                       Reanudar
@@ -357,30 +311,34 @@ export function TimerClient({
                 Modo
               </label>
               <div className="flex rounded-xl border border-[var(--color-gray-border)] overflow-hidden w-fit">
-                {(['simple', 'stopwatch', 'pomodoro'] as const).map((m) => (
+                {TIMER_MODES.map((m) => (
                   <button
                     key={m}
                     onClick={() => handleModeChange(m)}
                     disabled={state.isRunning}
                     className={`px-4 py-2 text-sm font-medium transition-colors disabled:cursor-not-allowed ${
                       state.mode === m
-                        ? 'bg-[var(--color-primary)] text-white'
+                        ? 'bg-[var(--color-primary)] text-[var(--color-on-primary)]'
                         : 'text-[var(--color-text-soft)] hover:bg-[var(--color-gray-light)]'
                     }`}
                   >
-                    {MODE_LABELS[m]}
+                    {TIMER_MODE_LABELS[m]}
                   </button>
                 ))}
               </div>
             </div>
 
-            {/* Duration (only countdown mode) */}
+            {/* Duración (solo «Trabajo profundo») */}
             {state.mode === 'simple' && (
               <div>
-                <label className="block text-sm font-medium text-[var(--color-text)] mb-2">
+                <label
+                  htmlFor="timer-duration"
+                  className="block text-sm font-medium text-[var(--color-text)] mb-2"
+                >
                   Duración: <span className="text-[var(--color-primary)]">{state.durationMinutes} min</span>
                 </label>
                 <input
+                  id="timer-duration"
                   type="range"
                   min={MIN_DURATION}
                   max={MAX_DURATION}
@@ -396,6 +354,9 @@ export function TimerClient({
                   <span>{MIN_DURATION} min</span>
                   <span>{MAX_DURATION} min</span>
                 </div>
+                <p className="text-meta mt-2">
+                  Un bloque de concentración sin interrupciones, de {MIN_DURATION} a {MAX_DURATION} minutos.
+                </p>
               </div>
             )}
 
@@ -404,23 +365,6 @@ export function TimerClient({
                 <p className="font-medium text-[var(--color-text)] mb-1">Cronómetro</p>
                 <p>Cuenta el tiempo hacia arriba, sin límite.</p>
                 <p>Pulsa &quot;Detener&quot; para guardar la sesión.</p>
-              </div>
-            )}
-
-            {isPomodoro && (
-              <div className="bg-[var(--color-gray-light)] rounded-xl p-4 text-sm text-[var(--color-text-soft)]">
-                <p className="font-medium text-[var(--color-text)] mb-1">Pomodoro</p>
-                <p>
-                  {pomodoro.focusMinutes} min de foco y {pomodoro.breakMinutes} de descanso;
-                  cada {pomodoro.cyclesBeforeLongBreak} bloques, {pomodoro.longBreakMinutes} min
-                  largos. Al terminar cada bloque eliges si descansar o pasar al siguiente.
-                </p>
-                <button
-                  onClick={() => setActiveTab('goals')}
-                  className="mt-1.5 text-[var(--color-primary)] hover:underline"
-                >
-                  Ajustar duraciones
-                </button>
               </div>
             )}
 
@@ -564,8 +508,6 @@ export function TimerClient({
         statsSessions={statsSessions}
         dailyGoal={dailyGoal}
         weeklyGoal={weeklyGoal}
-        pomodoro={pomodoro}
-        onPomodoroChange={setPomodoro}
         onCreate={openNewSession}
         onEdit={setEditing}
       />
@@ -593,8 +535,6 @@ interface TimerTabsProps {
   statsSessions: StatsSession[];
   dailyGoal: number;
   weeklyGoal: number;
-  pomodoro: PomodoroSettings;
-  onPomodoroChange: (settings: PomodoroSettings) => void;
   onCreate: () => void;
   onEdit: (session: StudySession) => void;
 }
@@ -612,8 +552,6 @@ const TimerTabs = memo(function TimerTabs({
   statsSessions,
   dailyGoal,
   weeklyGoal,
-  pomodoro,
-  onPomodoroChange,
   onCreate,
   onEdit,
 }: TimerTabsProps) {
@@ -645,8 +583,6 @@ const TimerTabs = memo(function TimerTabs({
             sessions={statsSessions}
             dailyGoal={dailyGoal}
             weeklyGoal={weeklyGoal}
-            pomodoro={pomodoro}
-            onPomodoroChange={onPomodoroChange}
           />
         )}
       </div>

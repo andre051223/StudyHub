@@ -159,7 +159,7 @@ export interface DateRange {
   to: Date;
 }
 
-/** Semana de lunes a domingo que contiene `now`. */
+/** Semana de domingo a sábado que contiene `now`. */
 export function weekRange(now: Date): DateRange {
   const from = startOfLocalWeek(now);
   return { from, to: addDays(from, 6) };
@@ -311,6 +311,56 @@ export function monthDays(year: number, month: number): MonthDay[] {
 /** Letra del día de la semana, empezando por domingo (Date.getDay()). */
 export const WEEKDAY_LETTERS = ['D', 'L', 'M', 'M', 'J', 'V', 'S'] as const;
 
+export interface TrackerDay extends MonthDay {
+  /**
+   * True en los días del mes anterior que se anteponen para que la semana en
+   * curso empiece completa (ver `trackerDays`). Son celdas normales: se
+   * marcan y guardan con su fecha real.
+   */
+  outside: boolean;
+}
+
+export interface TrackerGrid {
+  days: TrackerDay[];
+  /**
+   * Clave del domingo de la semana en curso: la columna que debe quedar
+   * pegada a «Hábito» al abrir el tracker. Solo cuando el mes visible es el
+   * de `now`; en los demás meses es null y la cuadrícula empieza en el día 1.
+   */
+  anchorKey: string | null;
+}
+
+/**
+ * Días de la cuadrícula del tracker para el mes `month` (0–11) de `year`.
+ *
+ * En el mes en curso, la primera columna visible debe ser el domingo de la
+ * semana actual. Si ese domingo cae en el mes anterior (p. ej. el martes
+ * 01/12/2026 → domingo 29/11), se anteponen los días desde ese domingo hasta
+ * el fin del mes anterior, para que la semana se vea entera.
+ */
+export function trackerDays(year: number, month: number, now: Date): TrackerGrid {
+  const base: TrackerDay[] = monthDays(year, month).map((d) => ({ ...d, outside: false }));
+  const isCurrentMonth = now.getFullYear() === year && now.getMonth() === month;
+  if (!isCurrentMonth) return { days: base, anchorKey: null };
+
+  const weekStart = startOfLocalWeek(now);
+  const anchorKey = localDayKey(weekStart);
+  const firstKey = base[0].key;
+  if (anchorKey >= firstKey) return { days: base, anchorKey };
+
+  const before: TrackerDay[] = [];
+  for (let date = weekStart; localDayKey(date) < firstKey; date = addDays(date, 1)) {
+    before.push({
+      key: localDayKey(date),
+      date,
+      day: date.getDate(),
+      weekday: date.getDay(),
+      outside: true,
+    });
+  }
+  return { days: [...before, ...base], anchorKey };
+}
+
 // ─────────────────────────────────────────────────────────────
 // Gráfica y mapa de calor
 // ─────────────────────────────────────────────────────────────
@@ -384,7 +434,7 @@ export interface HabitHeatmapDay {
 }
 
 /**
- * Semanas (lunes a domingo) que cubren el año de `now`, una columna por
+ * Semanas (domingo a sábado) que cubren el año de `now`, una columna por
  * semana, como `heatmapWeeks` de lib/stats.ts.
  */
 export function habitYearHeatmap(
@@ -399,10 +449,14 @@ export function habitYearHeatmap(
   const yearToKey = localDayKey(year.to);
   const weeks: HabitHeatmapDay[][] = [];
 
-  for (let monday = startOfLocalWeek(year.from); localDayKey(monday) <= yearToKey; monday = addDays(monday, 7)) {
+  for (
+    let weekStart = startOfLocalWeek(year.from);
+    localDayKey(weekStart) <= yearToKey;
+    weekStart = addDays(weekStart, 7)
+  ) {
     const week: HabitHeatmapDay[] = [];
     for (let i = 0; i < 7; i++) {
-      const date = addDays(monday, i);
+      const date = addDays(weekStart, i);
       const key = localDayKey(date);
       const inactive = key < yearFromKey || key > yearToKey || key < floorKey || key > todayKey;
       week.push({

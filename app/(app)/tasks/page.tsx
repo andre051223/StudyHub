@@ -28,7 +28,7 @@ export default async function TasksPage() {
   }));
 
   return (
-    <div className="flex flex-col h-[calc(100vh-68px)]">
+    <div className="flex flex-col h-[calc(100vh-var(--app-topbar-h))]">
       <div className="px-6 py-4 bg-[var(--color-surface)] border-b border-[var(--color-gray-border)]">
         <h1 className="heading-page text-[var(--color-text)]">Tareas</h1>
         <p className="text-sm text-[var(--color-text-soft)] mt-0.5">

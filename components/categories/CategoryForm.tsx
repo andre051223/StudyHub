@@ -140,7 +140,7 @@ export function CategoryForm({ category, onSuccess, onCancel }: Props) {
         <button
           type="submit"
           disabled={isSubmitting}
-          className="px-4 py-2 text-sm font-medium bg-[var(--color-primary)] text-white rounded-lg hover:bg-[var(--color-primary-dark)] disabled:opacity-60 transition-colors flex items-center gap-2"
+          className="px-4 py-2 text-sm font-semibold bg-[var(--color-primary)] text-[var(--color-on-primary)] font-display rounded-lg hover:bg-[var(--color-primary-dark)] disabled:opacity-60 transition-colors flex items-center gap-2"
         >
           {isSubmitting && <Loader2 size={14} className="animate-spin" />}
           {isEditing ? 'Guardar cambios' : 'Crear categoría'}

@@ -66,15 +66,19 @@ export const HABIT_COLORS = [
   '#6366f1', '#10b981', '#64748b', '#dc2626',
 ];
 
-/** Chips de días, de lunes a domingo; el valor es el de Date.getDay(). */
+/**
+ * Chips de días en el orden de la semana de la app, de domingo a sábado
+ * (D L M M J V S). El valor es el de Date.getDay() y coincide con
+ * `schedule_days`: 0 ya era domingo, así que no cambia ningún dato guardado.
+ */
 export const SCHEDULE_CHIPS = [
+  { value: 0, letter: 'D', name: 'domingo' },
   { value: 1, letter: 'L', name: 'lunes' },
   { value: 2, letter: 'M', name: 'martes' },
   { value: 3, letter: 'M', name: 'miércoles' },
   { value: 4, letter: 'J', name: 'jueves' },
   { value: 5, letter: 'V', name: 'viernes' },
   { value: 6, letter: 'S', name: 'sábado' },
-  { value: 0, letter: 'D', name: 'domingo' },
 ];
 
 /** «Todos los días», «Lunes a viernes» o la lista de letras. */

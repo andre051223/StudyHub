@@ -93,7 +93,7 @@ function LinkForm({ editor, initial, active, close }: { editor: Editor; initial:
         )}
         <button
           type="submit"
-          className="h-9 pointer-coarse:h-11 px-3 rounded-md text-sm font-medium bg-[var(--color-primary)] text-white hover:bg-[var(--color-primary-dark)]"
+          className="h-9 pointer-coarse:h-11 px-3 rounded-md text-sm font-semibold bg-[var(--color-primary)] text-[var(--color-on-primary)] font-display hover:bg-[var(--color-primary-dark)]"
         >
           {active ? 'Guardar' : 'Insertar'}
         </button>

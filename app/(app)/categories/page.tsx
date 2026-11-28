@@ -1,21 +1,13 @@
-import { createClient, getCurrentUser } from '@/lib/supabase/server';
-import { CategoryModel } from '@/lib/models';
-import { CategoriesClient } from '@/components/categories/CategoriesClient';
+import { redirect } from 'next/navigation';
 
-export default async function CategoriesPage() {
-  const supabase = await createClient();
-  const user = await getCurrentUser();
-
-  const model = new CategoryModel(supabase);
-  const categories = await model.findAllByUser(user!.id);
-
-  return (
-    <main className="max-w-2xl mx-auto px-6 py-8">
-      <h1 className="heading-page text-[var(--color-text)] mb-1">Categorías</h1>
-      <p className="text-[var(--color-text-soft)] text-sm mb-6">
-        Organiza tus tareas y sesiones de estudio por materias o áreas.
-      </p>
-      <CategoriesClient initialCategories={categories} />
-    </main>
-  );
+/**
+ * Las categorías viven ahora en Configuración. Esta ruta se conserva solo para
+ * no romper enlaces y marcadores guardados: redirige a su sección.
+ *
+ * Se hace con `redirect()` y no con `redirects` de next.config.ts para que la
+ * ruta siga bajo el layout de (app) —que comprueba la sesión antes— y porque
+ * el ancla (#categorias) viaja tal cual en la navegación del cliente.
+ */
+export default function CategoriesPage() {
+  redirect('/configuracion#categorias');
 }

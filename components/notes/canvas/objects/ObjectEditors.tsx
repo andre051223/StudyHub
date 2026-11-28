@@ -50,7 +50,7 @@ function Footer({ onCancel, onSave, disabled }: { onCancel: () => void; onSave: 
         type="button"
         onClick={onSave}
         disabled={disabled}
-        className="h-10 px-4 rounded-lg text-sm font-medium bg-[var(--color-primary)] text-white hover:bg-[var(--color-primary-dark)] disabled:opacity-50"
+        className="h-10 px-4 rounded-lg text-sm font-semibold bg-[var(--color-primary)] text-[var(--color-on-primary)] font-display hover:bg-[var(--color-primary-dark)] disabled:opacity-50"
       >
         Guardar
       </button>
@@ -109,7 +109,7 @@ export function ChartEditorModal({ data, onClose, onSave }: { data: ChartData; o
                 onClick={() => set({ chartType: t })}
                 className={cn(
                   'h-8 pointer-coarse:h-10 px-3 rounded-md text-sm',
-                  draft.chartType === t ? 'bg-[var(--color-primary)] text-white' : 'text-[var(--color-text-soft)] hover:bg-[var(--color-gray-light)]'
+                  draft.chartType === t ? 'bg-[var(--color-primary)] text-[var(--color-on-primary)]' : 'text-[var(--color-text-soft)] hover:bg-[var(--color-gray-light)]'
                 )}
               >
                 {CHART_LABELS[t]}

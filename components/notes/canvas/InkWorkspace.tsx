@@ -950,7 +950,7 @@ function RibbonTab({
       onClick={onClick}
       className={cn(
         'inline-flex items-center gap-1.5 px-3 h-9 pointer-coarse:h-11 text-sm rounded-t-lg border-b-2 transition-colors shrink-0',
-        contextual && 'bg-[#67b31f14]',
+        contextual && 'bg-[color-mix(in_srgb,var(--color-primary)_8%,transparent)]',
         active
           ? 'border-[var(--color-primary)] text-[var(--color-primary)] font-medium'
           : 'border-transparent text-[var(--color-text-soft)] hover:text-[var(--color-text)]'

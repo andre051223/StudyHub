@@ -14,12 +14,13 @@ import {
 import type { Category } from '@/lib/types';
 
 /**
- * Las categorías no se pintan solo en /categories: las tres vistas de tareas y
- * el temporizador las leen embebidas (`select('*, category:categories(*)')`),
- * así que revalidar únicamente /categories dejaba el nombre o el color viejo en
- * pantalla al navegar a cualquiera de ellas.
+ * Las categorías no se pintan solo en Configuración: las tres vistas de tareas
+ * y el temporizador las leen embebidas (`select('*, category:categories(*)')`),
+ * así que revalidar únicamente la pantalla de categorías dejaba el nombre o el
+ * color viejo en pantalla al navegar a cualquiera de ellas. Desde la Fase 4 el
+ * CRUD vive en /configuracion (/categories solo redirige).
  */
-const CATEGORY_VIEWS = ['/categories', '/tasks', '/agenda', '/dashboard', '/timer'];
+const CATEGORY_VIEWS = ['/configuracion', '/tasks', '/agenda', '/dashboard', '/timer'];
 
 function revalidateCategoryViews() {
   for (const path of CATEGORY_VIEWS) revalidatePath(path);

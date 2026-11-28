@@ -76,12 +76,18 @@ export function startOfLocalDay(value: string | number | Date): Date {
   return d;
 }
 
-/** Medianoche local del lunes de la semana de `value`. */
+/**
+ * Medianoche local del domingo de la semana de `value`.
+ *
+ * La semana de StudyHub va de domingo a sábado en toda la aplicación (metas,
+ * estadísticas, agenda, hábitos y mapas de calor). Esta función es la única
+ * que lo decide: ningún consumidor debe calcular el inicio de semana por su
+ * cuenta.
+ */
 export function startOfLocalWeek(value: string | number | Date): Date {
   const d = startOfLocalDay(value);
-  // getDay(): 0 = domingo. Queremos que la semana empiece en lunes.
-  const daysSinceMonday = (d.getDay() + 6) % 7;
-  d.setDate(d.getDate() - daysSinceMonday);
+  // getDay(): 0 = domingo, que es justo el número de días desde el inicio.
+  d.setDate(d.getDate() - d.getDay());
   return d;
 }
 
@@ -123,8 +129,8 @@ export function minutesThisWeek(sessions: StatsSession[], now: Date = new Date()
   return minutesSince(sessions, from);
 }
 
-/** Minutos desde el lunes de la semana en curso. */
-export function minutesSinceMonday(sessions: StatsSession[], now: Date = new Date()): number {
+/** Minutos desde el domingo de la semana en curso (la que mide la meta semanal). */
+export function minutesSinceWeekStart(sessions: StatsSession[], now: Date = new Date()): number {
   return minutesSince(sessions, startOfLocalWeek(now));
 }
 
@@ -259,10 +265,10 @@ export function availableYears(now: Date = new Date()): number[] {
 /**
  * Ventana temporal del desglose por categoría.
  *
- * `week` arranca el lunes y `month` el día 1 — no son «los últimos 7/30 días».
- * Es a propósito: el usuario compara contra la semana y el mes que está
+ * `week` arranca el domingo y `month` el día 1 — no son «los últimos 7/30
+ * días». Es a propósito: el usuario compara contra la semana y el mes que está
  * viviendo, que es también el rango con el que se miden las metas
- * (`minutesSinceMonday`). Un rango deslizante daría, para el mismo día, un
+ * (`minutesSinceWeekStart`). Un rango deslizante daría, para el mismo día, un
  * total distinto al que muestra la meta semanal.
  */
 export type StatsRange = 'day' | 'week' | 'month' | 'year';
@@ -359,8 +365,8 @@ export function categoryBreakdown(
 export interface StudySummary {
   /** Minutos de los últimos 7 días naturales. */
   minutesThisWeek: number;
-  /** Minutos desde el lunes de esta semana (el que compara con la meta semanal). */
-  minutesSinceMonday: number;
+  /** Minutos desde el domingo de esta semana (el que compara con la meta semanal). */
+  minutesSinceWeekStart: number;
   minutesToday: number;
   currentStreak: number;
   dailyAverage: number;
@@ -377,7 +383,7 @@ export function summarize(sessions: StatsSession[], now: Date = new Date()): Stu
 
   return {
     minutesThisWeek: minutesThisWeek(completed, now),
-    minutesSinceMonday: minutesSinceMonday(completed, now),
+    minutesSinceWeekStart: minutesSinceWeekStart(completed, now),
     minutesToday: minutesOnDay(completed, now),
     currentStreak: currentStreak(completed, now),
     dailyAverage: dailyAverage(completed, 7, now),
@@ -629,19 +635,19 @@ export function heatmapWeekSpan(
     Number.POSITIVE_INFINITY
   );
 
-  const firstMonday = startOfLocalWeek(firstStart);
-  const currentMonday = startOfLocalWeek(now);
+  const firstWeekStart = startOfLocalWeek(firstStart);
+  const currentWeekStart = startOfLocalWeek(now);
   const weekMs = 7 * 24 * 60 * 60 * 1000;
 
   // `round` y no `floor`: entre dos medianoches locales puede haber una hora
   // de más o de menos en zonas con horario de verano, y un `floor` se comería
   // la primera columna justo en la semana del cambio.
-  const weeks = Math.round((currentMonday.getTime() - firstMonday.getTime()) / weekMs) + 1;
+  const weeks = Math.round((currentWeekStart.getTime() - firstWeekStart.getTime()) / weekMs) + 1;
   return Math.min(maxWeeks, Math.max(1, weeks));
 }
 
 /**
- * Cuadrícula del historial: una columna por semana, con el lunes arriba.
+ * Cuadrícula del historial: una columna por semana, con el domingo arriba.
  *
  * La constancia es lo que la racha resume en un número y lo que la barra de
  * siete días no alcanza a mostrar. Devuelve semanas completas —incluida la
@@ -660,13 +666,13 @@ export function heatmapWeeks(
   }
 
   const today = startOfLocalDay(now);
-  // Lunes de la primera columna: se retrocede desde el lunes de esta semana.
-  const firstMonday = startOfLocalWeek(today);
-  firstMonday.setDate(firstMonday.getDate() - (weeks - 1) * 7);
+  // Domingo de la primera columna: se retrocede desde el de esta semana.
+  const weekStart = startOfLocalWeek(today);
+  weekStart.setDate(weekStart.getDate() - (weeks - 1) * 7);
 
   return Array.from({ length: weeks }, (_, w) =>
     Array.from({ length: 7 }, (_, d) => {
-      const date = new Date(firstMonday);
+      const date = new Date(weekStart);
       date.setDate(date.getDate() + w * 7 + d);
       const key = localDayKey(date);
       return {

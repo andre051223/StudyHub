@@ -23,16 +23,22 @@ del flujo de estudio diario** en una sola experiencia:
    Pencil, Surface Pen, Wacom, ratón o dedo), formas y gráficas, sobre papel en blanco,
    rayado, cuadriculado o punteado.
 2. **Tareas** — gestión por prioridad con la matriz de Eisenhower (Kanban de 4 cuadrantes).
-3. **Temporizador** — sesiones de estudio (cuenta regresiva, cronómetro o Pomodoro) con
-   historial, estadísticas y metas.
+3. **Tiempo de estudio** — sesiones de estudio en dos modos: **Trabajo profundo** (cuenta
+   regresiva de 10 a 45 min) y **cronómetro**, más el **registro manual**, con historial,
+   estadísticas y metas. El Pomodoro se retiró; sus sesiones antiguas siguen en el historial
+   (ver §6.2).
 4. **Desarrollo personal** — tracker de hábitos (sí/no o con meta numérica) con métricas
    diaria, semanal, mensual y anual, rachas y mapa de calor.
 
 El producto se apoya en un **dashboard** de resumen (con la hora exacta de Colombia),
 **categorías/materias** compartidas entre tareas y sesiones, una **agenda** de fechas límite,
-**modo claro/oscuro**, y capacidades **PWA** (instalable, service worker, lectura sin conexión).
+**modo claro/oscuro**, **Configuración** (apariencia, categorías, metas y sonido), un
+**perfil** con número de piloto y equipo de F1 favorito, y capacidades **PWA** (instalable,
+service worker, lectura sin conexión).
 
-La app está en español y su color de marca es el verde `#67b31f`.
+La app está en español. Su identidad visual se inspira en la Fórmula 1 (neutros de carbono,
+tipografía técnica, un único acento): el color de marca es el verde `#67b31f`, que es el
+acento por defecto, y cada usuario puede cambiarlo por el de su equipo favorito (§3).
 
 ---
 
@@ -53,14 +59,16 @@ La app está en español y su color de marca es el verde `#67b31f`.
 | Expresiones y = f(x) | analizador propio (`lib/math/expression.ts`) | sin `eval` ni dependencia; ver §5.8 |
 | Gráficas | **Recharts 3** | estadísticas del timer, hábitos y gráficas de datos de las páginas |
 | Drag & drop | **@dnd-kit** (core, sortable, utilities) | Kanban, orden de hábitos, cuadernos y secciones |
-| Iconos | **lucide-react** | |
+| Iconos | **lucide-react** | `strokeWidth={2.25}` en navegación y botones; no añadir otra librería de iconos |
+| Logos de equipos | **simple-icons** 16.38.1 (SVG CC0; las marcas son de sus dueños) | solo 5 escuderías (`siFerrari`, `siMclaren`, `siAstonmartin`, `siAudi`, `siCadillac`), importadas una a una; el resto en `public/teams/` (ver §3) |
+| Tipografía | `next/font/google`: **Roboto** (cuerpo), **Titillium Web** (rótulos y cifras), **Caveat** (páginas) | sin paquetes; ver §3 |
 | Validación | **Zod 4** | inputs y route handlers |
 | Formularios | **react-hook-form 7** + `@hookform/resolvers` | |
 | Fechas | **date-fns 4** | |
 | Toasts | **sonner** | `<Toaster>` montado en el layout raíz |
 | SOAP | **node-soap** | servicio SOAP de solo lectura (ver §6.3) |
 | Utilidades CSS | `clsx` + `tailwind-merge` | helper `cn()` en `lib/utils.ts` |
-| Tests | **Vitest 4** | `vitest.config.mts`; cubre `lib/**/*.test.ts` |
+| Tests | **Vitest 4** | `vitest.config.mts`; cubre `lib/**/*.test.ts` y resuelve el alias `@/` igual que `tsconfig.json` |
 
 **Scripts** (`package.json`):
 
@@ -92,36 +100,122 @@ Los tokens de diseño viven en `app/globals.css` (Tailwind v4 usa `@theme`, **no
 - **Variante Tailwind `dark:`** está ligada a `[data-theme="dark"]` vía
   `@custom-variant dark (...)`, **no** a `prefers-color-scheme`.
 
-Tokens principales (light por defecto; el tema oscuro redefine las superficies):
+**Concepto.** La F1 es la inspiración, no un disfraz: la sensación de un muro de boxes o de la
+telemetría de una transmisión. Neutros tipo fibra de carbono, tipografía técnica, contraste
+alto, ángulos marcados y **un único color de acento** por usuario, usado con moderación.
+
+**Paleta de carbono** (`:root` claro → `html[data-theme="dark"]`):
 
 ```css
---color-primary:       #67b31f;   /* verde de marca / acción */
---color-primary-dark:  #5a9e1b;
---color-primary-light: #7cc934;
---color-text:          #1a1a1a;   /* → #e8eaed en dark */
---color-text-soft:     #444444;   /* → #b4b9c2 en dark */
---color-bg:            #f8f9fa;   /* → #11151c en dark */  /* fondo de página */
---color-surface:       #ffffff;   /* → #1a1f29 en dark */  /* cards */
---color-surface-soft:  #f8f9fa;   /* → #232a36 en dark */
---color-gray-border:   #e2e8f0;   /* → #2d3543 en dark */
---shadow-card:         0 2px 16px rgba(0,0,0,0.07);
---shadow-card-hover:   0 8px 32px rgba(103,179,31,0.15);
---radius-sm/md/lg:     4px / 8px / 16px;
+--color-bg:           #f4f4f6;  /* → #15151e */  /* fondo de página */
+--color-surface:      #ffffff;  /* → #1f1f27 */  /* tarjetas */
+--color-surface-soft: #ededf0;  /* → #282832 */
+--color-gray-light:   #ededf0;  /* → #282832 */
+--color-gray-border:  #dcdce2;  /* → #34343f */
+--color-gray-mid:     #666673;  /* → #9a9aa8 */  /* ajustado desde #6b6b78 para AA */
+--color-text:         #15151e;  /* → #f2f2f5 */
+--color-text-soft:    #3d3d4a;  /* → #bdbdc8 */
+--shadow-card:        0 2px 16px rgba(21,21,30,0.07);
+--radius-sm/md/lg:    3px / 6px / 12px;
 ```
+
+**Acento dinámico.** El acento son dos variables; todo lo demás se deriva con `color-mix`:
+
+```css
+--color-primary:       #5b9e1b (claro) · #67b31f (oscuro)  /* verde por defecto */
+--color-on-primary:    #ffffff      /* texto o icono SOBRE el acento */
+--color-primary-dark:  color-mix(primary 85%, #000)
+--color-primary-light: color-mix(primary 80%, #fff)
+--color-primary-soft:  color-mix(primary 10%, transparent)   /* fondo tenue */
+--shadow-card-hover:   0 8px 32px color-mix(primary 15–25%, transparent)
+```
+
+- **Sin equipo** el acento es el verde de marca. En claro se usa `#5b9e1b` (llega a 3:1 contra la
+  superficie). La landing (`app/page.tsx`) y sus mockups llevan `.brand-default`, que fija el
+  verde original `#67b31f` aunque haya un equipo guardado.
+- **Equipo favorito** (`profiles.favorite_team`): `lib/f1/teams.ts` (`F1_TEAMS`) es la fuente única.
+  De cada equipo solo se escribe su color de marca; las variantes por tema y `onAccent` se
+  **calculan** por contraste (`resolveAccents`, `fitContrast`, `pickOnAccent`): el acento llega a
+  3:1 contra `--color-surface` y `--color-bg` de cada tema y `onAccent` (blanco o `#15151E`) a
+  4,5:1 sobre él. Lo comprueba `lib/f1/teams.test.ts`, que también lee los slugs del `CHECK` de
+  la migración 012.
+- **Cómo se aplica:** `teamAccentCss()` genera en el layout raíz una hoja con
+  `:root[data-team="<slug>"]` y `:root[data-theme="dark"][data-team="<slug>"]`, así el tema elige
+  solo la variante correcta. `themeInitScript` lee `studyhub_team` y fija `data-team` antes del
+  primer render (sin parpadeo). `components/f1/TeamThemeSync.tsx` (montado en `app/(app)/layout.tsx`)
+  lo corrige con el valor de la base y lo guarda; `teamTheme.ts` tiene `applyTeamAttribute`,
+  `persistTeam`, `clearTeam` (al cerrar sesión, para que el login vuelva al verde) y
+  `readStoredTeam`. El perfil aplica el equipo elegido como vista previa antes de guardar.
+- **Texto sobre el acento:** siempre `text-[var(--color-on-primary)]`, nunca `text-white`: con
+  Haas o Mercedes el blanco no se lee.
+- **Ventana flotante:** `MiniTimer` vive en otro documento (Document Picture-in-Picture) que no
+  hereda las variables de `<html>`. `TimerProvider` copia las variables resueltas (`PIP_VARS`,
+  `syncPipStyles`) y las reglas `@font-face` de Titillium, y las vuelve a copiar con un
+  `MutationObserver` cuando cambian `data-theme` o `data-team`.
+- **Colores que NO son el acento** y se quedan fijos porque son una elección del usuario o un
+  dato: paletas de `ColorPicker`, colores de hábitos (`habitIcons.ts`), de tinta
+  (`lib/ink/tools.ts`), de gráficas y objetos de las páginas, papel, color por defecto de
+  categorías y cuadernos, iconos PWA, `manifest.ts`, capturas y `public/offline.html`.
+
+**Logos de los equipos.** `components/f1/TeamLogo.tsx` (`slug`, `size`, `variant: 'color' | 'mono'`)
+pinta cualquier logo con la misma API. Cinco vienen de `simple-icons` y se pintan en el acento del
+equipo (`.team-ink-<slug>`); los otros seis son archivos de `public/teams/` (Mercedes, Alpine,
+Williams, Racing Bulls, Haas, Red Bull). Los que tienen partes oscuras van sobre una placa clara
+en modo oscuro (`needsLightPlate`). Origen y condición de uso de cada uno en
+`public/teams/FUENTES.md`: son marcas registradas de sus dueños, usadas en un proyecto personal
+sin fines comerciales.
+
+**Tipografía** (`next/font/google`, sin paquetes):
+- **Roboto** (`--font-roboto`, 300/400/500/700): cuerpo de toda la app.
+- **Titillium Web** (`--font-titillium`, 400/600/700/900; utilidad `font-display`): `.heading-page`,
+  `.heading-section`, `.text-eyebrow`, etiquetas de la barra lateral, botones primarios, cifras
+  grandes (`.figure-display`, con `tabular-nums`: reloj de Tiempo de estudio, reloj de Colombia,
+  tarjetas de métricas) y el número del avatar. `.heading-page` y `.text-eyebrow` van en
+  mayúsculas con leve inclinación (`skewX(-6deg)`); el texto largo, nunca.
+- **Caveat** (`--font-caveat`, sin precarga) y las fuentes del editor: solo en las páginas.
+
+**Detalles F1** (todos en `globals.css`, con transiciones de 150–200 ms y
+`prefers-reduced-motion` respetado):
+- `.heading-page::after`: línea fina de acento bajo el título, con terminación en ángulo.
+- `.accent-tab-active` / `.sidebar-item.is-active`: franja vertical de 3 px en el acento con el
+  borde superior en ángulo (barra lateral y pestañas activas).
+- `.piano-strip`: franjas alternas acento/neutro. **Solo** en el borde superior de la tarjeta del
+  reloj de `/timer`; no repetirlo.
+- `.checkered`: bandera a cuadros, solo en logros y estados vacíos (meta cumplida, racha).
+
+**Barra lateral** (`components/shared/Sidebar.tsx`, sustituye a la antigua `Navbar` superior):
+- Desde `md`, fija a la izquierda con dos estados: normal (248 px, icono y nombre) y contraída
+  (72 px, solo iconos con `aria-label`, `title` y tooltip `.sidebar-tip` al pasar el cursor o con
+  foco). El estado vive en `data-sidebar` de `<html>` (clave `studyhub_sidebar`), lo fija
+  `themeInitScript` antes del primer render y el CSS decide anchos y textos: React renderiza lo
+  mismo en servidor y cliente.
+- `--sidebar-width` (0 bajo `md`, 248 o 72 px desde `md`) y `--app-topbar-h` (56 px bajo `md`,
+  0 desde `md`) desplazan el contenido (`app/(app)/layout.tsx`), el Kanban, la página de notas y
+  `TimerIndicator`. **No volver a usar alturas fijas de barra** (antes `68px`).
+- Bajo `md`: barra superior compacta con logo, `ThemeToggle` y botón de menú que abre un panel
+  deslizable (Esc, clic fuera o navegar lo cierran; foco atrapado mientras está abierto).
+- Al pie: tema, contraer/expandir y el menú de usuario (avatar, «Perfil», «Configuración»,
+  «Cerrar sesión»).
+
+**Preferencias de interfaz** (`hooks/useHtmlPreference.ts`): tema y barra lateral se leen y
+escriben con `useTheme()` / `useSidebarState()`. La fuente de verdad es el atributo de `<html>`;
+`useSyncExternalStore` con snapshot de servidor fijo evita desajustes de hidratación, y un
+evento propio más `storage` sincronizan todos los controles (barra, panel móvil, Configuración)
+y las pestañas. El sonido usa el mismo patrón en `hooks/useSoundPreference.ts`.
 
 **Reglas de estilo importantes al escribir UI nueva:**
 - Usar las variables de superficie (`var(--color-surface)`, `var(--color-bg)`,
-  `var(--color-text)`, …) en lugar de colores fijos, para que el modo oscuro funcione solo.
+  `var(--color-text)`, …) y de acento (`--color-primary`, `--color-on-primary`,
+  `--color-primary-soft`) en lugar de colores fijos, para que el modo oscuro y el equipo
+  funcionen solos.
 - `color-scheme` se ajusta por tema para que controles nativos (`<select>`, date pickers,
   scrollbar, autofill) se pinten con el esquema correcto.
-- Tipografía: **Roboto** vía `next/font/google` (variable `--font-roboto`), pesos 300/400/500/700.
-  **Caveat** (manuscrita, `--font-caveat`, sin precarga) solo para el texto de las páginas.
 - El **papel de las páginas no sigue el tema**: es claro por defecto aunque la app esté en
   oscuro, como un cuaderno real (puede elegirse blanco, crema o gris oscuro). El texto, la
   tinta y los ejes de las gráficas toman el color del papel (`PAPER_PALETTE` en
   `components/notes/paper.ts`), no `--color-text`. El marco de la aplicación sí sigue el tema.
-- Espaciado generoso, radios suaves, sombras sutiles, hover con `translateY` leve.
-- El verde primario es el color de acción; usarlo como acento, no saturar la interfaz.
+- Espaciado generoso, radios algo rectos, sombras sutiles, hover con `translateY` leve.
+- El acento es el color de acción; usarlo con moderación, no saturar la interfaz.
 - Estilos del editor Tiptap (`.ProseMirror …`) viven también en `globals.css`.
 
 ---
@@ -137,8 +231,9 @@ StudyHub/
 │   │   ├── forgot-password/page.tsx
 │   │   └── reset-password/page.tsx
 │   ├── (app)/                        # Rutas protegidas (requieren sesión)
-│   │   ├── layout.tsx                # Verifica sesión (redirect a /login) + Navbar,
-│   │   │                             # ConfirmProvider, paleta Ctrl+K, aviso de instalación,
+│   │   ├── layout.tsx                # Verifica sesión (redirect a /login) + Sidebar,
+│   │   │                             # TeamThemeSync (acento del equipo), ConfirmProvider,
+│   │   │                             # paleta Ctrl+K, aviso de instalación,
 │   │   │                             # TimerProvider + TimerIndicator (reloj global)
 │   │   ├── actions.ts                # Server Action de búsqueda global (Ctrl+K)
 │   │   ├── dashboard/page.tsx        # Resumen del día: metas, racha, qué vence hoy
@@ -155,11 +250,12 @@ StudyHub/
 │   │   │   ├── cuaderno/[notebookId]/page.tsx  # Pestañas de secciones + lista de páginas
 │   │   │   └── [noteId]/page.tsx     # Página: texto + tinta + objetos (cinta tipo OneNote)
 │   │   ├── tasks/page.tsx            # Kanban Eisenhower
-│   │   ├── timer/page.tsx            # Temporizador + historial + stats + metas
+│   │   ├── timer/page.tsx            # Tiempo de estudio: reloj + historial + stats + metas
+│   │   ├── configuracion/page.tsx    # Configuración: apariencia, categorías, metas y sonido
 │   │   ├── categories/
-│   │   │   ├── page.tsx              # CRUD de categorías
-│   │   │   └── actions.ts            # Server Actions de categorías
-│   │   └── profile/page.tsx          # Perfil del usuario
+│   │   │   ├── page.tsx              # Solo redirige a /configuracion#categorias
+│   │   │   └── actions.ts            # Server Actions de categorías (las usa Configuración)
+│   │   └── profile/page.tsx          # Perfil: nombre, número de piloto y equipo favorito
 │   ├── api/                          # Route handlers (REST + SOAP)
 │   │   ├── categories/route.ts       ·  categories/[id]/route.ts
 │   │   ├── tasks/route.ts            ·  tasks/[id]/route.ts
@@ -175,9 +271,10 @@ StudyHub/
 │   ├── icon.tsx / apple-icon.tsx     # Favicons generados
 │   ├── manifest.ts                   # Web App Manifest (PWA: iconos, capturas, accesos)
 │   ├── screenshots/[variant]/route.tsx # Capturas del manifest generadas con ImageResponse
-│   ├── layout.tsx                    # Layout raíz (theme init, fuente, Toaster, SW)
-│   ├── page.tsx                      # Landing pública
-│   └── globals.css                   # Tokens de tema + estilos Tiptap
+│   ├── layout.tsx                    # Layout raíz: themeInitScript (tema, barra, equipo),
+│   │                                 # teamAccentCss(), fuentes, Toaster, SW
+│   ├── page.tsx                      # Landing pública (siempre en verde: .brand-default)
+│   └── globals.css                   # Tokens de carbono y acento, detalles F1, barra lateral, Tiptap
 ├── components/
 │   ├── agenda/                       # AgendaClient (vista semanal de fechas límite)
 │   ├── dashboard/                    # TodayStats, DueToday, LocalDate, ColombiaClock
@@ -194,10 +291,15 @@ StudyHub/
 │   │       └── objects/              # ObjectLayer, ObjectView, ObjectToolbar, ObjectEditors
 │   ├── tasks/                        # TasksClient, KanbanColumn, TaskCard, TaskModal
 │   ├── timer/                        # TimerProvider (motor global), TimerClient, TimerIndicator,
-│   │                                 # MiniTimer, SessionHistory, StudyStats, StudyGoals
+│   │                                 # MiniTimer, SessionHistory, SessionForm, StudyStats,
+│   │                                 # StudyGoals, StudyGoalsForm (también en Configuración)
 │   ├── categories/                   # CategoriesClient, CategoryForm, CategoryList
-│   └── shared/                       # Navbar, ThemeToggle, ProfileClient, ServiceWorkerRegistrar,
-│                                     # Modal, ConfirmProvider, CommandPalette, InstallPrompt
+│   ├── settings/                     # SettingsClient (pantalla de Configuración)
+│   ├── f1/                           # TeamLogo, RacingAvatar, RacingNumberPicker, TeamPicker,
+│   │                                 # TeamThemeSync, teamTheme.ts (aplicar/guardar el equipo)
+│   └── shared/                       # Sidebar (barra lateral + panel móvil), ThemeToggle,
+│                                     # ProfileClient, ServiceWorkerRegistrar, Modal,
+│                                     # ConfirmProvider, CommandPalette, InstallPrompt, ColorPicker
 ├── lib/
 │   ├── supabase/
 │   │   ├── client.ts                 # Cliente para Client Components (browser)
@@ -222,6 +324,10 @@ StudyHub/
 │   ├── deadlines.ts                  # Lectura de tasks.deadline (fecha de calendario en UTC)
 │   ├── deadlines.test.ts             # Tests de lib/deadlines.ts (vitest)
 │   ├── habits.ts + .test.ts          # ÚNICA fuente de las métricas de hábitos (ver §5.7)
+│   ├── timer.ts + .test.ts           # Estado guardado del reloj: valor por defecto y
+│   │                                 # normalizeTimerState (Pomodoro retirado, máximo 45 min)
+│   ├── f1/teams.ts + .test.ts        # F1_TEAMS: equipos 2026, acentos calculados por contraste,
+│   │                                 # teamAccentCss(), TEAM_STORAGE_KEY
 │   ├── clock.ts + .test.ts           # Reloj de Colombia: desfase con el servidor, formato
 │   ├── autosave.ts + .test.ts        # Reglas puras del autoguardado: snapshotOf, shouldSave, retryDelay
 │   ├── ink/                          # Tinta, funciones puras (ver §5.8): points, geometry,
@@ -238,18 +344,24 @@ StudyHub/
 │   └── utils.ts                      # cn() y utilidades
 ├── hooks/
 │   ├── useMediaQuery.ts              # Suscripción a media queries (rejilla 2×2 del Kanban)
+│   ├── useLocalToday.ts              # «Hoy» del navegador (null en el servidor)
+│   ├── useHtmlPreference.ts          # Tema y barra lateral (atributo de <html> + localStorage)
+│   ├── useSoundPreference.ts         # Sonido al terminar una sesión (studyhub_sound)
 │   └── useAutosave.ts                # Autoguardado con espera, sin bucles, reintentos y toasts con id (§5.8)
 ├── public/
 │   ├── studyhub.wsdl                 # Contrato del servicio SOAP
 │   ├── sw.js · offline.html          # Service worker (caché studyhub-v4) y página sin conexión
-│   └── sounds/bell.wav               # Sonido al completar una sesión
+│   ├── sounds/bell.wav               # Sonido al completar una sesión
+│   └── teams/                        # Logos de los equipos que no están en simple-icons
+│                                     # + FUENTES.md (origen y condición de uso de cada logo)
 ├── proxy.ts                          # Middleware raíz (nombre de Next 16) → updateSession()
-├── vitest.config.mts                 # Config de tests (fija TZ=America/Bogota)
+├── vitest.config.mts                 # Config de tests (fija TZ=America/Bogota y el alias @/)
 └── supabase/
     └── migrations/                   # 001_initial · 002_categories_constraints · 003_user_goals
                                       # 004_stopwatch_mode · 005_data_integrity
                                       # 006_task_sessions · 007_global_search · 008_onboarding
                                       # 009_study_insights · 010_habits · 011_notebooks
+                                      # 012_profile_f1
 ```
 
 > Nota: **no hay `tailwind.config.ts`** (Tailwind v4 se configura vía `@theme` en
@@ -345,7 +457,7 @@ previsibles se modelan como datos. Helpers disponibles: `requireUser()`, `parseI
 8. **Métricas de hábitos (`lib/habits.ts`) — fuente única.** Ver §5.7.
 
 **Tipos de dominio** compartidos en `lib/types.ts`: `Profile`, `Note`, `Task`, `Subtask`,
-`Category`, `TaskQuadrant`, `StudySession`, `StudyMode`, `TimerState`, `Habit`, `HabitLog`,
+`Category`, `TaskQuadrant`, `StudySession`, `StudyMode`, `TimerMode`, `TimerState`, `Habit`, `HabitLog`,
 `HabitKind`, `Notebook`, `NotebookSection`, `PaperType`, `NoteCanvas`, `InkStroke`, `InkTool`,
 `CanvasObject` (unión discriminada por `type`: `shape` · `chart` · `cartesian`), `ShapeData`,
 `ShapeKind`, `LineStyle`, `ChartData`, `ChartType`, `CartesianData`. `Folder` y
@@ -385,7 +497,18 @@ Igual que `lib/stats.ts`: funciones puras que reciben `now`, con `lib/habits.tes
 - **Cumplimiento de un día** (`completionOf`): `boolean` → 1 si `value = 1`; `quantity` →
   `min(value / target_value, 1)` (parcial: 6 de 8 vasos = 75 %). «Cumplido» es llegar a 1.
 - **Diario** = promedio de los hábitos evaluables ese día. **Semanal, mensual y anual** =
-  suma de cumplimientos ÷ días evaluables del periodo (semana de lunes a domingo).
+  suma de cumplimientos ÷ días evaluables del periodo (semana de domingo a sábado).
+- **Semana de domingo a sábado en toda la app.** La decide solo `startOfLocalWeek()` de
+  `lib/stats.ts`; la usan las métricas y la meta semanal (`minutesSinceWeekStart`), el rango
+  «Esta semana» de las estadísticas, la agenda, `weekRange()`/`chartSeries()` de hábitos y los
+  dos mapas de calor (filas de domingo a sábado). Ningún consumidor calcula el inicio de
+  semana por su cuenta. `schedule_days` no cambió: 0 ya era domingo.
+- **Cuadrícula del tracker** (`trackerDays(year, month, now)`): en el mes en curso devuelve
+  `anchorKey`, el domingo de la semana actual, y si ese domingo cae en el mes anterior
+  antepone esos días (`outside: true`; p. ej. el 01/12/2026 se ven el 29/11 y el 30/11).
+  `HabitTracker` desplaza el scroll para dejar esa columna junto a «Hábito» al montar y con
+  «Hoy». Los días antepuestos son celdas normales; la columna «Mes» sigue midiendo solo el
+  mes visible (`monthRange`). En los demás meses la cuadrícula empieza en el día 1.
 - **Rachas** (`currentStreak`, `bestStreak`): solo días evaluables; un día no programado no
   rompe la racha.
 - `log_date` es una fecha de calendario (`date`), nunca `timestamptz`, y se agrupa con
@@ -531,10 +654,12 @@ así el código no depende de un detalle del esquema y RLS sigue siendo quien ve
 | created_at | timestamptz | |
 | daily_goal_minutes | integer | default 60, CHECK 5–480 · *migración 003* |
 | weekly_goal_minutes | integer | default 300, CHECK 30–2400 · *migración 003* |
-| pomodoro_focus_minutes | integer | default 25, CHECK 5–90 · *migración 009* |
-| pomodoro_break_minutes | integer | default 5, CHECK 1–30 · *migración 009* |
-| pomodoro_long_break_minutes | integer | default 15, CHECK 5–60 y ≥ descanso corto · *migración 009* |
-| pomodoro_cycles_before_long_break | integer | default 4, CHECK 2–8 · *migración 009* |
+| pomodoro_focus_minutes | integer | default 25, CHECK 5–90 · *migración 009* · **obsoleta**: la app ya no la lee ni la escribe (§6.2) |
+| pomodoro_break_minutes | integer | default 5, CHECK 1–30 · *migración 009* · **obsoleta** |
+| pomodoro_long_break_minutes | integer | default 15, CHECK 5–60 y ≥ descanso corto · *migración 009* · **obsoleta** |
+| pomodoro_cycles_before_long_break | integer | default 4, CHECK 2–8 · *migración 009* · **obsoleta** |
+| racing_number | smallint | nullable, CHECK 1–99; número del avatar (null = iniciales) · *migración 012* |
+| favorite_team | text | nullable, CHECK con los 11 slugs de `F1_TEAM_SLUGS`; define el acento (null = verde) · *migración 012* |
 
 **`categories`** — materias/áreas compartidas por tareas y sesiones.
 | Columna | Tipo | Notas |
@@ -641,10 +766,10 @@ RLS por pertenencia a la tarea del usuario.
 | id | uuid (PK) | |
 | user_id | uuid (FK) | |
 | category_id | uuid (FK, SET NULL) | nullable |
-| duration_minutes | integer | **nullable** · duración *planeada*; `null` en modo cronómetro. CHECK 1–1440 · el modelo valida 10–120 solo para `simple` · *migración 005* |
+| duration_minutes | integer | **nullable** · duración *planeada*; `null` en modo cronómetro. CHECK 1–1440 · el modelo valida 10–45 al crear `simple` y conserva 10–120 al editar (§6.2) · *migración 005* |
 | actual_duration_seconds | integer | tiempo real transcurrido · CHECK ≥ 0 · **la métrica que usan todas las estadísticas** |
 | mode | enum `study_mode` | `simple`, `pomodoro`, `stopwatch` (*migración 004*), `manual` (*migración 009*) |
-| pomodoro_cycles_completed | integer | default 0 |
+| pomodoro_cycles_completed | integer | default 0 · solo sesiones antiguas de Pomodoro; las nuevas guardan 0 |
 | started_at | timestamptz | |
 | completed_at | timestamptz | null = sesión abandonada |
 | notes | text | nullable |
@@ -652,25 +777,46 @@ RLS por pertenencia a la tarea del usuario.
 
 ### 6.2 Notas sobre los modos de estudio
 
-`StudyMode = 'simple' | 'stopwatch' | 'pomodoro' | 'manual'`.
+`StudyMode = 'simple' | 'stopwatch' | 'pomodoro' | 'manual'` (modo de una sesión guardada).
+El reloj solo cronometra `TimerMode = 'simple' | 'stopwatch'`.
 
-- **simple** — cuenta regresiva de la duración elegida con el slider (10–120 min).
+- **simple** — **«Trabajo profundo»** en la interfaz (el valor interno no cambió): cuenta
+  regresiva de 10 a 45 min, en pasos de 5 (`MIN_TIMER_MINUTES`, `MAX_DEEP_WORK_MINUTES` en
+  `lib/models/SessionModel.ts`; los usan el slider, el anillo y la validación).
 - **stopwatch** — cronómetro ascendente, sin meta. No tiene duración planeada.
-- **pomodoro** — bloques de foco con descansos (migración 009). Cada bloque de
-  foco se guarda como su propia sesión: es tiempo realmente estudiado y debe contar aunque la
-  tanda se abandone. Los descansos no se guardan. Las fases **no** se encadenan solas: al
-  terminar un bloque el reloj se detiene en el descanso que toca y el usuario elige
-  "Iniciar descanso" o "Siguiente bloque" (`handleSkipBreak`); al terminar el descanso espera
-  a que inicie el siguiente bloque.
 - **manual** — sesión escrita a mano después de estudiar (migración 009). Tampoco tiene
   duración planeada; se distingue de `simple` a propósito para que el historial no presente
   como cronometrado lo que es recordado.
+- **pomodoro** — **retirado**. Se conserva solo como histórico: el valor sigue en el enum
+  `study_mode` y en `StudyMode`, las columnas `pomodoro_*` siguen en `profiles` y
+  `study_sessions.pomodoro_cycles_completed` sigue existiendo. El historial lo muestra con la
+  etiqueta «Pomodoro» y las estadísticas, los mapas de calor y SOAP lo cuentan (no filtran por
+  modo). No se crean sesiones nuevas: `SessionModel.create` lo rechaza
+  (`POMODORO_RETIRED_MESSAGE`), también por la API REST. Editar o eliminar una sesión antigua
+  de Pomodoro funciona.
 
-El rango válido de `duration_minutes` depende del modo y vive en `PLANNED_RANGE`
-(`lib/models/SessionModel.ts`): 10–120 para `simple`, 5–90 para `pomodoro`, y `null`
-obligatorio para `stopwatch` y `manual`. Antes esta regla era un `if (mode !== 'stopwatch')`,
-que al reintroducir el Pomodoro habría exigido a un bloque de foco de 5 min cumplir el mínimo
-de 10 del temporizador.
+**Rangos de `duration_minutes` (`PLANNED_RANGE`).** Cada modo tiene una regla al **crear** y
+otra al **editar**:
+
+| Modo | Crear | Editar |
+|---|---|---|
+| `simple` | 10–45 | 10–120 |
+| `pomodoro` | rechazado | 5–90 |
+| `stopwatch`, `manual` | `null` obligatorio | `null` obligatorio |
+
+Crear aplica las reglas de hoy; editar corrige una sesión ya existente y usa el rango que regía
+cuando se creó. La base no guarda con qué versión se grabó cada fila, así que la edición
+conserva el rango histórico más amplio: corregir una sesión antigua de 60 min no debe fallar
+por una regla que no existía cuando se estudió. El CHECK de la base (1–1440) no cambió.
+
+**Estado guardado del reloj** (`studyhub_timer_state`, `lib/timer.ts`). `normalizeTimerState`
+convierte lo que haya guardado (de cualquier versión) en un `TimerState` válido: descarta
+`phase` y `cyclesDone`, ajusta la duración a 10–45 (también con el reloj en marcha) y deja un
+estado con `mode: 'pomodoro'` en «Trabajo profundo» detenido, conservando tarea y categoría. Si
+había un **bloque de foco en marcha**, `TimerProvider` lo guarda antes como sesión de
+**cronómetro** (sin duración planeada, con el tiempo real sin pausas y tope de 90 min, nota
+«Bloque de Pomodoro interrumpido por la actualización» y el `sessionId` del bloque como id, para
+no duplicarlo entre pestañas). Un descanso en marcha no se guarda.
 
 ### 6.3 Servicio SOAP (interoperabilidad)
 
@@ -700,7 +846,7 @@ de 10 del temporizador.
   bajo `(app)` quedan protegidas por este layout.
 - **`proxy.ts` + `lib/supabase/middleware.ts`** (`updateSession`) refrescan la sesión y
   redirigen en las rutas protegidas: `/dashboard`, `/desarrollo-personal`, `/notes`, `/tasks`,
-  `/timer`, `/agenda`, `/categories`, `/profile`. Una ruta protegida nueva va en **los dos**
+  `/timer`, `/agenda`, `/categories`, `/configuracion`, `/profile`. Una ruta protegida nueva va en **los dos**
   sitios: el `matcher` de `proxy.ts` e `isProtectedRoute`.
 - **Clientes Supabase:** usar `lib/supabase/server.ts` en Server Components / route handlers y
   `lib/supabase/client.ts` en Client Components.
@@ -752,20 +898,24 @@ de 10 del temporizador.
 - Drag & drop actualiza `quadrant`/`position` con **optimistic updates**. Filtro por categoría
   y toggle de completadas.
 
-### 8.3 Temporizador (`/timer`)
+### 8.3 Tiempo de estudio (`/timer`)
 - **El reloj es global:** el motor (estado, latido, guardado de la sesión, avisos, ventana
-  flotante, ajustes del Pomodoro) vive en `TimerProvider`, montado en `app/(app)/layout.tsx`,
-  y se consume con `useTimer()`. Así la sesión sigue corriendo y se registra al terminar
-  aunque el usuario esté en notas, tareas o la agenda. Hay dos vistas sobre él:
-  `TimerClient` (pantalla completa de `/timer`) y `TimerIndicator` (reloj compacto abajo a la
-  izquierda en el resto de páginas, con pausar/detener y las decisiones del Pomodoro).
-  `TimerClient` se entera de las sesiones guardadas con `onSessionSaved()` para refrescar el
-  historial y las estadísticas. Los ajustes del Pomodoro los lee el layout del perfil.
-- `TimerClient` con modos **simple** (regresiva), **stopwatch** (ascendente) y **pomodoro**;
-  selector de tarea y categoría; rango 10–120 min. Controles iniciar/pausar/reanudar/detener.
-- Estado del timer persistido en `localStorage` (`TimerState`) para sobrevivir a refrescos;
-  el tiempo se calcula por timestamps (no por contadores) para funcionar en background.
-- Al completar: sonido (`public/sounds/bell.wav`) + notificación del navegador. `MiniTimer`
+  flotante) vive en `TimerProvider`, montado en `app/(app)/layout.tsx`, y se consume con
+  `useTimer()`. Así la sesión sigue corriendo y se registra al terminar aunque el usuario esté
+  en notas, tareas o la agenda. Hay dos vistas sobre él: `TimerClient` (pantalla completa de
+  `/timer`) y `TimerIndicator` (reloj compacto abajo a la izquierda en el resto de páginas,
+  desplazado con `--sidebar-width`, visible solo con una sesión en marcha, con
+  pausar/reanudar/detener y ventana flotante). `TimerClient` se entera de las sesiones
+  guardadas con `onSessionSaved()` para refrescar el historial y las estadísticas.
+- `TimerClient` con dos modos, **Trabajo profundo** (`simple`, regresiva de 10 a 45 min) y
+  **Cronómetro** (`stopwatch`, ascendente); las etiquetas salen de `TIMER_MODE_LABELS`. Selector
+  de tarea y categoría. Controles iniciar/pausar/reanudar/detener. El Pomodoro se retiró (§6.2).
+- Estado del timer persistido en `localStorage` (`studyhub_timer_state`) para sobrevivir a
+  refrescos y normalizado al cargar (`normalizeTimerState`, §6.2); el tiempo se calcula por
+  timestamps (no por contadores) para funcionar en background.
+- Al completar: sonido (`public/sounds/bell.wav`, salvo que esté desactivado en Configuración ›
+  Sonido: `TimerProvider` consulta `isSoundEnabled()` justo antes de sonar) + notificación del
+  navegador, que no depende de ese ajuste. `MiniTimer`
   se renderiza en una ventana flotante (Document Picture-in-Picture) con icono propio
   (`app/icons/timer/route.tsx`) y el tiempo restante en el título; sigue abierta al navegar
   por la app y se cierra al cerrar sesión.
@@ -794,13 +944,29 @@ de 10 del temporizador.
 - **Alta manual y corrección de sesiones** (`SessionForm`): registrar estudio hecho sin la
   app (`mode: 'manual'`) y editar o eliminar una sesión guardada. Sin esto, una sesión
   inflada por olvidar detener el cronómetro falseaba la racha para siempre.
-- **Metas** (`StudyGoals`): metas diaria/semanal y ajustes del ciclo Pomodoro, todo en
-  `profiles` (`daily_goal_minutes`, `weekly_goal_minutes`, `pomodoro_*`).
+- **Metas** (`StudyGoals`): racha y progreso de las metas diaria y semanal (semana de domingo a
+  sábado, `minutesSinceWeekStart`), en `profiles` (`daily_goal_minutes`, `weekly_goal_minutes`).
+  Se editan con `StudyGoalsForm` (el mismo formulario que Configuración) vía
+  `updateGoalsAction`, que revalida `/timer`, `/configuracion` y `/dashboard`.
 
-### 8.4 Categorías (`/categories`)
-- CRUD (listar, crear, renombrar, recolorear, eliminar). Constraints de unicidad, longitud y
-  color hex a nivel de base (migración 002). Componentes en `components/categories/`;
-  mutaciones vía `actions.ts` (Server Actions) y/o API REST.
+### 8.4 Configuración (`/configuracion`)
+- Server Component (`app/(app)/configuracion/page.tsx`) que carga categorías y metas, y
+  `components/settings/SettingsClient.tsx`. Índice de secciones arriba y cada sección con su
+  ancla (`scroll-mt` para la barra móvil):
+  1. **Apariencia** (`#apariencia`): tema claro/oscuro y barra lateral normal/contraída. Usan
+     `useTheme()` y `useSidebarState()` (claves `studyhub_theme` y `studyhub_sidebar`), así que
+     quedan sincronizados con los controles de la barra. Radios nativos ocultos con estilo de
+     control segmentado: flechas y lector de pantalla funcionan sin código propio.
+  2. **Categorías** (`#categorias`): el CRUD de siempre (`CategoriesClient`, `components/categories/`,
+     Server Actions de `app/(app)/categories/actions.ts`, que revalidan `/configuracion`).
+     Constraints de unicidad, longitud y color hex a nivel de base (migración 002).
+  3. **Metas de estudio** (`#metas`): `StudyGoalsForm`, con la misma validación
+     (`updateGoalsSchema`) y Server Action que en `/timer`.
+  4. **Sonido** (`#sonido`): interruptor (`role="switch"`) del sonido al terminar una sesión
+     (`studyhub_sound`, activado por defecto: solo `'off'` lo apaga; `hooks/useSoundPreference.ts`).
+- **`/categories`** solo redirige a `/configuracion#categorias` (`redirect()` en su página, para
+  seguir bajo el layout que comprueba la sesión). No romper esa ruta: hay enlaces guardados.
+- Accesos: menú de usuario de la barra lateral, pie del panel móvil y Ctrl+K («Ir a Configuración»).
 
 ### 8.5 Dashboard (`/dashboard`)
 - Vista de resumen general (punto de aterrizaje tras el login): metas, racha, lo que vence
@@ -813,11 +979,23 @@ de 10 del temporizador.
   hidratación) y componente aislado para que el segundero no rerenderice el dashboard.
 
 ### 8.6 Perfil (`/profile`)
-- Datos del usuario (`ProfileClient`).
+- `ProfileClient`: nombre (con `react-hook-form` y `updateProfileSchema`) y correo (solo lectura).
+- **Número de piloto** (`RacingNumberPicker`): cuadrícula del 1 al 99 con `role="radiogroup"`,
+  navegable con flechas, y la opción «Sin número».
+- **Equipo favorito** (`TeamPicker`): tarjetas con el logo (`TeamLogo`) y el nombre de los 11
+  equipos de 2026; la elegida lleva borde y fondo con el acento del equipo. Opción «Sin equipo».
+- **Vista previa en vivo:** el avatar y el acento de toda la app cambian al elegir, antes de
+  guardar; al salir sin guardar vuelve el equipo guardado. Al guardar, `updateProfileAction`
+  (ambos campos opcionales y anulables) hace `revalidatePath('/', 'layout')` porque la barra
+  lateral muestra el avatar, y `persistTeam` deja el equipo en `studyhub_team` para que el
+  siguiente refresco no parpadee.
+- **Avatar** (`RacingAvatar`): el número en Titillium Web 900 inclinado sobre el acento (con
+  `--color-on-primary`) y, si hay equipo, su logo pequeño; sin número, las iniciales. Se usa en
+  la barra lateral, su menú, el panel móvil y el perfil.
 
 ### 8.7 Desarrollo personal (`/desarrollo-personal`)
 - Tracker de hábitos `boolean` (sí/no) o `quantity` (meta numérica con unidad), con días
-  programados (L M M J V S D) y fecha de inicio. Enlace en la Navbar antes de «Notas»
+  programados (D L M M J V S) y fecha de inicio. Enlace en la barra lateral antes de «Notas»
   (icono `Sprout`), en la paleta de comandos y como acceso directo del manifest.
 - **Tarjetas** «Hoy», «Esta semana», «Este mes», «Este año» con comparación frente al periodo
   anterior.
@@ -919,11 +1097,33 @@ SUPABASE_SERVICE_ROLE_KEY=your-service-role-key-here   # solo scripts admin, nun
   agregar el tipo en `lib/types.ts`, crear su `XModel` en `lib/models/` (extendiendo
   `BaseModel`) y exportarlo en `index.ts`, y exponer `app/api/<recurso>/route.ts` (+ `[id]`).
 - **Nueva pantalla:** página en `app/(app)/<ruta>/page.tsx` (Server Component para el fetch
-  inicial) + componente `*Client.tsx` para interactividad; enlazar en `Navbar`, en
+  inicial) + componente `*Client.tsx` para interactividad; enlazar en `NAV_LINKS` de
+  `components/shared/Sidebar.tsx` (o en `USER_LINKS` si va en el menú de usuario), en
   `CommandPalette` y, si procede, en los accesos directos de `app/manifest.ts`; protegerla en
-  el `matcher` de `proxy.ts` y en `isProtectedRoute` de `lib/supabase/middleware.ts`.
+  el `matcher` de `proxy.ts` y en `isProtectedRoute` de `lib/supabase/middleware.ts`. Rutas en
+  ASCII y minúsculas (`/configuracion`). Sin alturas fijas de barra: usar `--app-topbar-h` y
+  `--sidebar-width`.
 - **Fechas:** días con `localDayKey()`, nunca `toISOString().slice(0, 10)`; fechas de
-  calendario como `date`, no `timestamptz`.
+  calendario como `date`, no `timestamptz`. **La semana va de domingo a sábado** y solo la
+  decide `startOfLocalWeek()` (§5.7).
+- **Acento:** nunca un verde fijo ni `text-white` sobre el acento: `var(--color-primary)` y
+  `var(--color-on-primary)`. Un equipo nuevo o un cambio de color va solo en `SEEDS` de
+  `lib/f1/teams.ts` (y en el `CHECK` con una migración si cambia la lista de slugs); los tests
+  comprueban el contraste.
+- **Claves de `localStorage`** (todas con `try/catch`; ninguna guarda datos que deban
+  sobrevivir de verdad, eso va en la base):
+
+  | Clave | Valores | Quién la usa |
+  |---|---|---|
+  | `studyhub_theme` | `'light'` · `'dark'` | `themeInitScript`, `useTheme()` (barra y Configuración) |
+  | `studyhub_sidebar` | `'expanded'` (defecto) · `'collapsed'` | `themeInitScript`, `useSidebarState()` |
+  | `studyhub_team` | slug de `F1_TEAM_SLUGS` o ausente | `themeInitScript`, `TeamThemeSync`, perfil; se borra al cerrar sesión |
+  | `studyhub_sound` | `'on'` · `'off'` (ausente = activado) | `useSoundPreference`, `TimerProvider` |
+  | `studyhub_timer_state` | `TimerState` en JSON | `TimerProvider` (normalizado con `normalizeTimerState`) |
+  | `studyhub_ink_settings` | ajustes del lápiz | `useInkSettings` (§5.8) |
+  | `studyhub_notes_panel` | panel lateral de páginas abierto o cerrado | `NoteEditor` |
+  | `studyhub_offline_notes` | copia del texto de las páginas | `lib/offline.ts` (§9); se borra al cerrar sesión |
+  | `studyhub_install_dismissed` | aviso de instalación descartado | `InstallPrompt` |
 - **Tiptap:** comprobar contra `node_modules` qué trae ya `StarterKit` antes de registrar una
   extensión (en la 3 incluye Link y Underline). Toda extensión nueva va en
   `components/notes/editor/extensions.ts`.

@@ -45,7 +45,7 @@ function StatCard({
         <Icon size={16} className="text-[var(--color-primary)]" />
         <span className="text-xs font-medium text-[var(--color-text-soft)]">{label}</span>
       </div>
-      <p className="text-2xl font-bold text-[var(--color-text)]">{value}</p>
+      <p className="figure-display text-2xl text-[var(--color-text)]">{value}</p>
       {sub && <p className="text-xs text-[var(--color-gray-mid)] mt-0.5">{sub}</p>}
     </div>
   );

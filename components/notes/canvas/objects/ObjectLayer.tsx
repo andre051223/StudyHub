@@ -305,7 +305,7 @@ export function ObjectLayer({
                 role="slider"
                 aria-label={end === 0 ? 'Extremo inicial de la línea' : 'Extremo final de la línea'}
                 aria-valuenow={0}
-                className="absolute rounded-full bg-white border-2 border-[#67b31f]"
+                className="absolute rounded-full bg-white border-2 border-[var(--color-primary)]"
                 style={{
                   width: handleSize,
                   height: handleSize,
@@ -325,12 +325,12 @@ export function ObjectLayer({
             <>
               <span
                 aria-hidden
-                className="absolute inset-0 border-[#67b31f] border-dashed"
+                className="absolute inset-0 border-[var(--color-primary)] border-dashed"
                 style={{ borderWidth: 1.5 / scale }}
               />
               <span
                 aria-hidden
-                className="absolute left-1/2 bg-[#67b31f]"
+                className="absolute left-1/2 bg-[var(--color-primary)]"
                 style={{ width: 1.5 / scale, height: 24 / scale, top: -24 / scale, marginLeft: -0.75 / scale }}
               />
               <span
@@ -339,7 +339,7 @@ export function ObjectLayer({
                 aria-valuemin={-180}
                 aria-valuemax={180}
                 aria-valuenow={Math.round(selected.rotation)}
-                className="absolute rounded-full bg-[#67b31f] border-white"
+                className="absolute rounded-full bg-[var(--color-primary)] border-white"
                 style={{
                   width: handleSize,
                   height: handleSize,
@@ -359,7 +359,7 @@ export function ObjectLayer({
                   <span
                     key={h}
                     aria-hidden
-                    className="absolute bg-white border-[#67b31f] rounded-sm"
+                    className="absolute bg-white border-[var(--color-primary)] rounded-sm"
                     style={{
                       width: handleSize,
                       height: handleSize,

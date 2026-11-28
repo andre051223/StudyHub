@@ -23,7 +23,7 @@ import { NotesMockup, KanbanMockup, TimerMockup } from '@/components/landing/moc
 
 export default function LandingPage() {
   return (
-    <div className="min-h-screen bg-[var(--color-bg)] flex flex-col">
+    <div className="brand-default min-h-screen bg-[var(--color-bg)] flex flex-col">
       {/* Navbar */}
       <header className="border-b border-[var(--color-gray-border)] px-6 py-4 flex items-center justify-between">
         <div className="flex items-center gap-2">
@@ -103,8 +103,8 @@ export default function LandingPage() {
             />
             <FeatureCard
               icon={Timer}
-              title="Temporizador y cronómetro"
-              desc="Mide tus sesiones de estudio con temporizador o cronómetro. Historial y estadísticas."
+              title="Trabajo profundo y cronómetro"
+              desc="Mide tus sesiones de estudio con bloques de trabajo profundo o con el cronómetro. Historial y estadísticas."
               colorClass="bg-orange-50 text-orange-600 dark:bg-orange-500/15 dark:text-orange-400"
             />
           </div>
@@ -157,7 +157,7 @@ export default function LandingPage() {
         title="Mide y mejora tus sesiones"
         description="Cronometra tus sesiones de estudio, revisa tu historial y sigue tu progreso con estadísticas, metas y rachas que te motivan a mantener el ritmo."
         bullets={[
-          { icon: Timer, text: 'Temporizador de 10 a 120 minutos o cronómetro libre' },
+          { icon: Timer, text: 'Trabajo profundo de 10 a 45 minutos o cronómetro libre' },
           { icon: PictureInPicture2, text: 'Mini-timer flotante Picture-in-Picture' },
           { icon: BarChart3, text: 'Estadísticas: minutos por día, distribución y racha' },
           { icon: Target, text: 'Metas diarias y semanales de estudio' },

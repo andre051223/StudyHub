@@ -10,6 +10,7 @@
  * endurece en ambos caminos a la vez.
  */
 import { z } from 'zod';
+import { F1_TEAM_SLUGS } from '@/lib/f1/teams';
 
 /** Acepta `YYYY-MM-DD` (input date) y timestamps ISO completos. */
 const dateLike = z
@@ -200,9 +201,10 @@ export const createSessionSchema = z.object({
   // Tarea sobre la que se estudió (migración 006). Su pertenencia la comprueba
   // la política RLS de study_sessions, no este esquema.
   task_id: uuid.nullish(),
-  // Duración *planeada*. Null en cronómetro, donde no existe. El rango
-  // 10–120 solo aplica al temporizador y lo comprueba SessionModel, que es
-  // quien conoce el modo.
+  // Duración *planeada*. Null en cronómetro, donde no existe. El rango de
+  // «Trabajo profundo» (10–45 al crear) y el rechazo de sesiones nuevas de
+  // Pomodoro los comprueba SessionModel, que es quien conoce el modo.
+  // `mode` sigue admitiendo 'pomodoro' para no romper el contrato de la API.
   duration_minutes: z.number().int().min(1).max(1440).nullable(),
   actual_duration_seconds: z.number().int().min(0),
   mode: studyModeSchema,
@@ -253,45 +255,22 @@ export const updateGoalsSchema = z.object({
     .max(2400, 'La meta semanal no puede superar los 2400 minutos.'),
 });
 
-/**
- * Ajustes del ciclo Pomodoro. Los rangos replican el CHECK de la migración
- * 009, incluida la relación entre los dos descansos: un descanso «largo» más
- * corto que el corto haría que el ciclo dejara de tener sentido.
- */
-export const updatePomodoroSchema = z
-  .object({
-    pomodoro_focus_minutes: z
-      .number()
-      .int()
-      .min(5, 'El bloque de foco debe ser de al menos 5 minutos.')
-      .max(90, 'El bloque de foco no puede superar los 90 minutos.'),
-    pomodoro_break_minutes: z
-      .number()
-      .int()
-      .min(1, 'El descanso corto debe ser de al menos 1 minuto.')
-      .max(30, 'El descanso corto no puede superar los 30 minutos.'),
-    pomodoro_long_break_minutes: z
-      .number()
-      .int()
-      .min(5, 'El descanso largo debe ser de al menos 5 minutos.')
-      .max(60, 'El descanso largo no puede superar los 60 minutos.'),
-    pomodoro_cycles_before_long_break: z
-      .number()
-      .int()
-      .min(2, 'Debe haber al menos 2 bloques antes del descanso largo.')
-      .max(8, 'No puede haber más de 8 bloques antes del descanso largo.'),
-  })
-  .refine(
-    (v) => v.pomodoro_long_break_minutes >= v.pomodoro_break_minutes,
-    'El descanso largo no puede ser más corto que el corto.'
-  );
-
 export const updateProfileSchema = z.object({
   full_name: z
     .string()
     .trim()
     .min(2, 'El nombre debe tener al menos 2 caracteres.')
     .max(80, 'El nombre no puede superar los 80 caracteres.'),
+  // Perfil F1 (migración 012). Opcionales: si no llegan, no se tocan; null
+  // los borra. Los rangos replican los CHECK de la base.
+  racing_number: z
+    .number()
+    .int('El número de piloto debe ser un entero.')
+    .min(1, 'El número de piloto va del 1 al 99.')
+    .max(99, 'El número de piloto va del 1 al 99.')
+    .nullable()
+    .optional(),
+  favorite_team: z.enum(F1_TEAM_SLUGS, 'Ese equipo no existe.').nullable().optional(),
 });
 
 // ─────────────────────────────────────────────────────────────

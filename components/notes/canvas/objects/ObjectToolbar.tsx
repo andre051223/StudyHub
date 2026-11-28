@@ -95,7 +95,7 @@ export function InsertObjectsGroup({ placing, onPlace, onInsertChart, onInsertCa
                     aria-pressed={placing === k}
                     className={cn(
                       'flex items-center justify-center h-11 rounded-md transition-colors',
-                      placing === k ? 'bg-[#67b31f1a] text-[var(--color-primary)]' : 'text-[var(--color-text)] hover:bg-[var(--color-gray-light)]'
+                      placing === k ? 'bg-[var(--color-primary-soft)] text-[var(--color-primary)]' : 'text-[var(--color-text)] hover:bg-[var(--color-gray-light)]'
                     )}
                   >
                     <ShapeIcon kind={k} />
@@ -270,7 +270,7 @@ export function ObjectToolbar({ object, onChange, onDuplicate, onDelete, onArran
               className={cn(
                 BTN,
                 'px-1',
-                d.lineStyle === s ? 'bg-[#67b31f1a] text-[var(--color-primary)]' : 'text-[var(--color-text-soft)] hover:bg-[var(--color-gray-light)]'
+                d.lineStyle === s ? 'bg-[var(--color-primary-soft)] text-[var(--color-primary)]' : 'text-[var(--color-text-soft)] hover:bg-[var(--color-gray-light)]'
               )}
             >
               <LineStyleIcon style={s} />

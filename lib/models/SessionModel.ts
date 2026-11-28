@@ -3,13 +3,29 @@ import type { StudySession, StudyMode, FocusRating } from '@/lib/types';
 import { FIRST_STATS_YEAR, summarize, type StatsSession } from '@/lib/stats';
 import { BaseModel } from './BaseModel';
 
-/** Límites del selector de duración del temporizador (modo `simple`). */
+/** Mínimo de una sesión de «Trabajo profundo» (modo `simple`). */
 export const MIN_TIMER_MINUTES = 10;
-export const MAX_TIMER_MINUTES = 120;
 
-/** Límites del bloque de foco del Pomodoro (migración 009). */
+/**
+ * Máximo de una sesión *nueva* de «Trabajo profundo». Lo usan el selector de
+ * duración, el anillo del reloj y la validación de creación.
+ */
+export const MAX_DEEP_WORK_MINUTES = 45;
+
+/**
+ * Máximo que tenía el temporizador antes del límite de 45 min. Las sesiones
+ * `simple` guardadas hasta entonces pueden planear hasta 120 min y siguen
+ * siendo válidas: ver la regla de edición de `PLANNED_RANGE`.
+ */
+export const LEGACY_MAX_TIMER_MINUTES = 120;
+
+/** Límites que tenía el bloque de foco del Pomodoro (migración 009). Solo histórico. */
 export const MIN_POMODORO_FOCUS_MINUTES = 5;
 export const MAX_POMODORO_FOCUS_MINUTES = 90;
+
+/** Mensaje al intentar crear una sesión con el modo retirado. */
+export const POMODORO_RETIRED_MESSAGE =
+  'El modo Pomodoro ya no está disponible. Usa «Trabajo profundo» o el cronómetro.';
 
 /**
  * Tope de tiempo realmente estudiado en una sola sesión.
@@ -21,21 +37,39 @@ export const MAX_POMODORO_FOCUS_MINUTES = 90;
  */
 export const MAX_SESSION_SECONDS = 24 * 60 * 60;
 
+type PlannedRange = { min: number; max: number } | null;
+
 /**
- * Rango válido de la duración *planeada* según el modo, o null si ese modo no
- * planea nada.
+ * Regla de la duración *planeada* según el modo y la operación.
  *
- * `stopwatch` cuenta hacia arriba sin meta y `manual` se escribe después de
- * estudiar: en ninguno de los dos existe un plan que validar, así que su
- * `duration_minutes` debe ser null. Antes esta regla estaba escrita como un
- * `if (mode !== 'stopwatch')`, que al reintroducir el Pomodoro habría exigido
- * a un bloque de foco de 5 min cumplir el mínimo de 10 del temporizador.
+ * - `null`: el modo no planea nada y `duration_minutes` debe ser null.
+ *   `stopwatch` cuenta hacia arriba sin meta y `manual` se escribe después de
+ *   estudiar: en ninguno de los dos existe un plan que validar.
+ * - `'retired'`: el modo ya no admite sesiones nuevas.
+ *
+ * **Criterio crear/editar.** Crear aplica las reglas de hoy: «Trabajo
+ * profundo» va de 10 a 45 min y el Pomodoro está retirado. Editar corrige una
+ * sesión que ya existe y se valida con el rango que regía cuando se creó: la
+ * base no guarda con qué versión se grabó cada fila, así que la edición
+ * conserva el rango histórico más amplio de cada modo (10–120 en `simple`,
+ * 5–90 en `pomodoro`). Si editar usara el máximo nuevo, corregir la hora de
+ * una sesión antigua de 60 min fallaría por una regla que no existía cuando
+ * se estudió. El CHECK de la base (1–1440) no cambia.
  */
-const PLANNED_RANGE: Record<StudyMode, { min: number; max: number } | null> = {
-  simple: { min: MIN_TIMER_MINUTES, max: MAX_TIMER_MINUTES },
-  pomodoro: { min: MIN_POMODORO_FOCUS_MINUTES, max: MAX_POMODORO_FOCUS_MINUTES },
-  stopwatch: null,
-  manual: null,
+const PLANNED_RANGE: Record<
+  StudyMode,
+  { create: PlannedRange | 'retired'; edit: PlannedRange }
+> = {
+  simple: {
+    create: { min: MIN_TIMER_MINUTES, max: MAX_DEEP_WORK_MINUTES },
+    edit: { min: MIN_TIMER_MINUTES, max: LEGACY_MAX_TIMER_MINUTES },
+  },
+  pomodoro: {
+    create: 'retired',
+    edit: { min: MIN_POMODORO_FOCUS_MINUTES, max: MAX_POMODORO_FOCUS_MINUTES },
+  },
+  stopwatch: { create: null, edit: null },
+  manual: { create: null, edit: null },
 };
 
 export interface CreateSessionInput {
@@ -111,9 +145,15 @@ export class SessionModel extends BaseModel {
     return data ?? null;
   }
 
-  /** Reglas comunes a crear y a editar; ver `PLANNED_RANGE`. */
-  private validatePlanned(mode: StudyMode, plannedMinutes: number | null | undefined): void {
-    const range = PLANNED_RANGE[mode];
+  /** Duración planeada según el modo y la operación; ver `PLANNED_RANGE`. */
+  private validatePlanned(
+    mode: StudyMode,
+    plannedMinutes: number | null | undefined,
+    operation: 'create' | 'edit'
+  ): void {
+    const rule = PLANNED_RANGE[mode][operation];
+    if (rule === 'retired') throw new Error(POMODORO_RETIRED_MESSAGE);
+    const range = rule;
     const planned = plannedMinutes ?? null;
 
     if (!range) {
@@ -138,7 +178,8 @@ export class SessionModel extends BaseModel {
   }
 
   async create(input: CreateSessionInput, userId: string): Promise<StudySession> {
-    this.validatePlanned(input.mode, input.duration_minutes);
+    // Rechaza también las sesiones nuevas de Pomodoro (modo retirado).
+    this.validatePlanned(input.mode, input.duration_minutes, 'create');
     this.validateElapsed(input.actual_duration_seconds);
 
     const { data, error } = await this.supabase
@@ -198,7 +239,7 @@ export class SessionModel extends BaseModel {
     if (!current) throw new Error('Sesión no encontrada.');
 
     if (input.duration_minutes !== undefined) {
-      this.validatePlanned(current.mode, input.duration_minutes);
+      this.validatePlanned(current.mode, input.duration_minutes, 'edit');
     }
     if (input.actual_duration_seconds !== undefined) {
       this.validateElapsed(input.actual_duration_seconds);

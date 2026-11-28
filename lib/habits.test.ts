@@ -18,6 +18,7 @@ import {
   parseDayKey,
   periodCompletion,
   summarizeHabits,
+  trackerDays,
   trackerFloor,
   weekRange,
   type HabitLike,
@@ -159,10 +160,10 @@ describe('cambio de mes y de año', () => {
     expect(currentStreak(h, index, NEW_YEAR)).toBe(4);
   });
 
-  it('la semana de lunes a domingo cruza el año', () => {
+  it('la semana de domingo a sábado cruza el año', () => {
     const w = weekRange(NEW_YEAR);
-    expect(w.from).toEqual(new Date(2026, 11, 28));
-    expect(w.to).toEqual(new Date(2027, 0, 3));
+    expect(w.from).toEqual(new Date(2026, 11, 27));
+    expect(w.to).toEqual(new Date(2027, 0, 2));
     expect(periodCompletion([h], index, w.from, w.to, NEW_YEAR).days).toBe(4);
   });
 
@@ -203,15 +204,16 @@ describe('regresión de las 19:30 en Colombia', () => {
 describe('summarizeHabits', () => {
   it('compara la semana en curso con la anterior completa', () => {
     const h = habit({ start_date: '2026-11-02' });
-    // Semana pasada (2–8): 7 de 7. Esta semana (9–13): 2 de 5.
+    // Semana pasada (domingo 1 a sábado 7, evaluable desde el 2): 6 de 6.
+    // Esta semana (domingo 8 a hoy, viernes 13): 2 de 6.
     const index = indexLogs([
-      ...logsFor('h1', '2026-11-02', '2026-11-08'),
+      ...logsFor('h1', '2026-11-02', '2026-11-07'),
       ...logsFor('h1', '2026-11-12', '2026-11-13'),
     ]);
     const s = summarizeHabits([h], index, NOW);
     expect(s.week.previous).toBe(1);
-    expect(s.week.current).toBeCloseTo(2 / 5);
-    expect(s.week.delta).toBeCloseTo(2 / 5 - 1);
+    expect(s.week.current).toBeCloseTo(2 / 6);
+    expect(s.week.delta).toBeCloseTo(2 / 6 - 1);
   });
 
   it('no compara cuando el periodo anterior no tenía nada que evaluar', () => {
@@ -243,6 +245,84 @@ describe('trackerFloor', () => {
 
   it('sin hábitos es hoy', () => {
     expect(trackerFloor([], NOW)).toBe('2026-11-13');
+  });
+});
+
+describe('semana de domingo a sábado', () => {
+  it('el sábado 28/11/2026 la semana va del domingo 22 al sábado 28', () => {
+    const w = weekRange(new Date(2026, 10, 28, 12, 0));
+    expect(w.from).toEqual(new Date(2026, 10, 22));
+    expect(w.to).toEqual(new Date(2026, 10, 28));
+  });
+
+  it('un domingo abre su propia semana', () => {
+    const w = weekRange(new Date(2026, 11, 6, 8, 0));
+    expect(w.from).toEqual(new Date(2026, 11, 6));
+    expect(w.to).toEqual(new Date(2026, 11, 12));
+  });
+});
+
+describe('trackerDays', () => {
+  const keys = (now: Date) => {
+    const grid = trackerDays(now.getFullYear(), now.getMonth(), now);
+    return {
+      grid,
+      outside: grid.days.filter((d) => d.outside).map((d) => d.key),
+    };
+  };
+
+  it('sábado 28/11/2026: sin días antepuestos, ancla en el domingo 22', () => {
+    const { grid, outside } = keys(new Date(2026, 10, 28, 12, 0));
+    expect(outside).toEqual([]);
+    expect(grid.anchorKey).toBe('2026-11-22');
+    expect(grid.days[0].key).toBe('2026-11-01');
+    expect(grid.days).toHaveLength(30);
+  });
+
+  it('martes 01/12/2026: antepone el 29 y el 30 de noviembre, ancla en el 29', () => {
+    const { grid, outside } = keys(new Date(2026, 11, 1, 12, 0));
+    expect(outside).toEqual(['2026-11-29', '2026-11-30']);
+    expect(grid.anchorKey).toBe('2026-11-29');
+    // La primera columna es el domingo ancla y el mes sigue completo después.
+    expect(grid.days[0]).toMatchObject({ key: '2026-11-29', day: 29, weekday: 0, outside: true });
+    expect(grid.days[2]).toMatchObject({ key: '2026-12-01', day: 1, outside: false });
+    expect(grid.days).toHaveLength(2 + 31);
+  });
+
+  it('domingo 06/12/2026: sin días antepuestos, ancla en el propio domingo', () => {
+    const { grid, outside } = keys(new Date(2026, 11, 6, 9, 0));
+    expect(outside).toEqual([]);
+    expect(grid.anchorKey).toBe('2026-12-06');
+  });
+
+  it('lunes 02/11/2026: sin días antepuestos, ancla en el domingo 1', () => {
+    const { grid, outside } = keys(new Date(2026, 10, 2, 9, 0));
+    expect(outside).toEqual([]);
+    expect(grid.anchorKey).toBe('2026-11-01');
+  });
+
+  it('a las 19:30 del sábado 5/12 en Colombia el ancla sigue siendo el domingo 29/11', () => {
+    // En UTC ya sería domingo 6/12: la semana debe salir de la hora local.
+    const { grid, outside } = keys(new Date(2026, 11, 5, 19, 30));
+    expect(grid.anchorKey).toBe('2026-11-29');
+    expect(outside).toEqual(['2026-11-29', '2026-11-30']);
+  });
+
+  it('en otros meses empieza en el día 1 y no tiene ancla', () => {
+    const now = new Date(2026, 11, 1, 12, 0);
+    const prev = trackerDays(2026, 10, now);
+    expect(prev.anchorKey).toBeNull();
+    expect(prev.days[0].key).toBe('2026-11-01');
+    expect(prev.days.every((d) => !d.outside)).toBe(true);
+    const next = trackerDays(2027, 0, now);
+    expect(next.anchorKey).toBeNull();
+    expect(next.days[0].key).toBe('2027-01-01');
+  });
+
+  it('cruza el año: el 01/01/2027 (viernes) antepone del 27 al 31 de diciembre', () => {
+    const { grid, outside } = keys(new Date(2027, 0, 1, 12, 0));
+    expect(grid.anchorKey).toBe('2026-12-27');
+    expect(outside).toEqual(['2026-12-27', '2026-12-28', '2026-12-29', '2026-12-30', '2026-12-31']);
   });
 });
 

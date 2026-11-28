@@ -9,6 +9,7 @@ import {
   FileText,
   Loader2,
   Search,
+  Settings,
   Sprout,
   Timer,
 } from 'lucide-react';
@@ -42,6 +43,7 @@ const QUICK_ACTIONS: QuickAction[] = [
   { label: 'Ir a Tareas', href: '/tasks', icon: CheckSquare },
   { label: 'Ir a la Agenda', href: '/agenda', icon: CalendarDays },
   { label: 'Iniciar una sesión de estudio', href: '/timer', icon: Timer },
+  { label: 'Ir a Configuración', href: '/configuracion', icon: Settings },
 ];
 
 /** Milisegundos de calma antes de consultar: teclear no debe disparar una consulta por letra. */

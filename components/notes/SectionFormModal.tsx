@@ -83,7 +83,7 @@ export function SectionFormModal({ notebookId, defaultColor, section, onClose, o
           <button
             type="submit"
             disabled={saving}
-            className="px-4 py-2 text-sm font-medium bg-[var(--color-primary)] text-white rounded-lg hover:bg-[var(--color-primary-dark)] disabled:opacity-60 transition-colors flex items-center gap-2"
+            className="px-4 py-2 text-sm font-semibold bg-[var(--color-primary)] text-[var(--color-on-primary)] font-display rounded-lg hover:bg-[var(--color-primary-dark)] disabled:opacity-60 transition-colors flex items-center gap-2"
           >
             {saving && <Loader2 size={14} className="animate-spin" />}
             {editing ? 'Guardar cambios' : 'Crear sección'}

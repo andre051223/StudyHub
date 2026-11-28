@@ -12,6 +12,7 @@ import {
   logKey,
   parseDayKey,
   summarizeHabits,
+  trackerDays,
   trackerFloor,
   type LogIndex,
 } from '@/lib/habits';
@@ -64,6 +65,8 @@ export function HabitsClient({ initialHabits, initialLogs, userId }: Props) {
   const queueRef = useRef(new Map<string, Promise<void>>());
 
   const [monthOffset, setMonthOffset] = useState(0);
+  /** Cada «Hoy» lo sube para que el tracker vuelva a la columna del domingo. */
+  const [anchorRequest, setAnchorRequest] = useState(0);
   const [form, setForm] = useState<{ open: boolean; habit: Habit | null }>({ open: false, habit: null });
 
   const sorted = useMemo(
@@ -182,7 +185,7 @@ export function HabitsClient({ initialHabits, initialLogs, userId }: Props) {
     <button
       type="button"
       onClick={() => setForm({ open: true, habit: null })}
-      className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium bg-[var(--color-primary)] text-white rounded-lg hover:bg-[var(--color-primary-dark)] transition-colors"
+      className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold bg-[var(--color-primary)] text-[var(--color-on-primary)] font-display rounded-lg hover:bg-[var(--color-primary-dark)] transition-colors"
     >
       <Plus size={16} />
       Nuevo hábito
@@ -195,7 +198,7 @@ export function HabitsClient({ initialHabits, initialLogs, userId }: Props) {
     return (
       <>
         <section className="bg-[var(--color-surface)] rounded-xl p-8 shadow-[var(--shadow-card)] text-center max-w-xl mx-auto">
-          <span className="mx-auto mb-4 w-12 h-12 rounded-full bg-[#67b31f1a] text-[var(--color-primary)] flex items-center justify-center">
+          <span className="mx-auto mb-4 w-12 h-12 rounded-full bg-[var(--color-primary-soft)] text-[var(--color-primary)] flex items-center justify-center">
             <Sprout size={24} />
           </span>
           <h2 className="heading-section text-[var(--color-text)] mb-2">Empieza con un hábito</h2>
@@ -227,11 +230,20 @@ export function HabitsClient({ initialHabits, initialLogs, userId }: Props) {
     (floorDate.getFullYear() - now.getFullYear()) * 12 + (floorDate.getMonth() - now.getMonth());
   const offset = Math.max(minOffset, Math.min(MAX_MONTHS_AHEAD, monthOffset));
   const view = new Date(now.getFullYear(), now.getMonth() + offset, 1);
-  const viewStartKey = localDayKey(view);
+  // En el mes en curso la cuadrícula puede empezar en el domingo de la semana
+  // actual, aunque caiga en el mes anterior (lib/habits.ts, trackerDays).
+  const grid = trackerDays(view.getFullYear(), view.getMonth(), now);
+  const viewStartKey = grid.days[0].key;
   const viewEndKey = localDayKey(new Date(view.getFullYear(), view.getMonth() + 1, 0));
 
-  // Archivados que aún tienen días evaluables en este mes, para que se vea su
-  // historial en el mes en que se archivaron.
+  function goToToday() {
+    setMonthOffset(0);
+    setAnchorRequest((n) => n + 1);
+  }
+
+  // Archivados que aún tienen días evaluables en las columnas visibles (los
+  // días antepuestos incluidos), para que se vea su historial en el mes en
+  // que se archivaron.
   const rows = sorted.filter(
     (h) =>
       h.start_date <= viewEndKey &&
@@ -252,16 +264,20 @@ export function HabitsClient({ initialHabits, initialLogs, userId }: Props) {
           now={now}
           year={view.getFullYear()}
           month={view.getMonth()}
+          days={grid.days}
+          anchorKey={grid.anchorKey}
+          anchorRequest={anchorRequest}
           floorKey={floorKey}
           canGoBack={offset > minOffset}
           onPrevMonth={() => setMonthOffset(offset - 1)}
           onNextMonth={() => setMonthOffset(Math.min(MAX_MONTHS_AHEAD, offset + 1))}
+          onToday={goToToday}
           onSetValue={setValue}
         />
       ) : (
         <section className="bg-[var(--color-surface)] rounded-xl p-5 shadow-[var(--shadow-card)] text-sm text-[var(--color-text-soft)]">
           Ningún hábito empieza en este mes.{' '}
-          <button type="button" className="text-[var(--color-primary)] font-medium" onClick={() => setMonthOffset(0)}>
+          <button type="button" className="text-[var(--color-primary)] font-medium" onClick={goToToday}>
             Volver al mes actual
           </button>
         </section>

@@ -477,13 +477,19 @@ export function NotePage({
       ctx.save();
       ctx.setLineDash([6, 5]);
       ctx.lineWidth = 1.5 / scaleRef.current;
-      ctx.strokeStyle = '#67b31f';
-      ctx.fillStyle = 'rgba(103, 179, 31, 0.08)';
+      // El lienzo no entiende variables CSS: el acento (que cambia con el
+      // tema y el equipo favorito) se resuelve al dibujar.
+      const accent =
+        getComputedStyle(document.documentElement).getPropertyValue('--color-primary').trim() || '#67b31f';
+      ctx.strokeStyle = accent;
+      ctx.fillStyle = accent;
       ctx.beginPath();
       ctx.moveTo(act.polygon[0], act.polygon[1]);
       for (let i = 2; i < act.polygon.length; i += 2) ctx.lineTo(act.polygon[i], act.polygon[i + 1]);
       ctx.closePath();
+      ctx.globalAlpha = 0.08;
       ctx.fill();
+      ctx.globalAlpha = 1;
       ctx.stroke();
       ctx.restore();
     }
@@ -1282,7 +1288,7 @@ export function NotePage({
                 data-ink-ui
                 role="group"
                 aria-label={`${selection.size} ${selection.size === 1 ? 'elemento seleccionado' : 'elementos seleccionados'}`}
-                className="absolute border-2 border-dashed border-[#67b31f] bg-[rgba(103,179,31,0.06)] cursor-move"
+                className="absolute border-2 border-dashed border-[var(--color-primary)] bg-[color-mix(in_srgb,var(--color-primary)_6%,transparent)] cursor-move"
                 style={{
                   left: selectionBox.minX - 4,
                   top: selectionBox.minY - 4,
@@ -1294,7 +1300,7 @@ export function NotePage({
               >
                 <span
                   aria-label="Escalar la selección"
-                  className="absolute rounded-full bg-[#67b31f] border-2 border-white cursor-nwse-resize"
+                  className="absolute rounded-full bg-[var(--color-primary)] border-2 border-white cursor-nwse-resize"
                   style={{ width: 18 / scale, height: 18 / scale, right: -9 / scale, bottom: -9 / scale }}
                   onPointerDown={startScale}
                 />
@@ -1370,7 +1376,7 @@ function ShapeOfferChip({
       <button
         type="button"
         onClick={onAccept}
-        className="inline-flex items-center gap-1.5 px-3 h-9 pointer-coarse:h-11 rounded-full text-sm font-medium text-white bg-[var(--color-primary)] hover:bg-[var(--color-primary-dark)]"
+        className="inline-flex items-center gap-1.5 px-3 h-9 pointer-coarse:h-11 rounded-full text-sm font-medium text-[var(--color-on-primary)] bg-[var(--color-primary)] hover:bg-[var(--color-primary-dark)]"
       >
         <Shapes size={14} /> Convertir en {label}
       </button>

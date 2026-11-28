@@ -49,7 +49,7 @@ function TableSizePicker({ onPick }: { onPick: (rows: number, cols: number) => v
               aria-label={`${rows} ${rows === 1 ? 'fila' : 'filas'} por ${cols} ${cols === 1 ? 'columna' : 'columnas'}`}
               className={cn(
                 'aspect-square w-full rounded-sm border transition-colors',
-                on ? 'bg-[#67b31f33] border-[var(--color-primary)]' : 'border-[var(--color-gray-border)] hover:border-[var(--color-gray-mid)]'
+                on ? 'bg-[color-mix(in_srgb,var(--color-primary)_20%,transparent)] border-[var(--color-primary)]' : 'border-[var(--color-gray-border)] hover:border-[var(--color-gray-mid)]'
               )}
             />
           );

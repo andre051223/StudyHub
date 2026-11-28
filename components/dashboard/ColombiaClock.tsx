@@ -128,14 +128,14 @@ export function ColombiaClock() {
   const now = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
 
   return (
-    <div className="inline-flex flex-col items-start rounded-lg border-[1.5px] border-[#67b31f66] bg-[var(--color-surface)] px-4 py-1.5">
+    <div className="inline-flex flex-col items-start rounded-lg border-[1.5px] border-[color-mix(in_srgb,var(--color-primary)_40%,transparent)] bg-[var(--color-surface)] px-4 py-1.5">
       <span className="text-eyebrow">Hora</span>
       <time
         role="timer"
         dateTime={now === null ? undefined : colombiaIsoString(now)}
         aria-label="Hora actual en Colombia"
         aria-live="off"
-        className="text-xl sm:text-2xl font-semibold leading-tight tabular-nums text-[var(--color-primary)]"
+        className="figure-display text-xl sm:text-2xl leading-tight text-[var(--color-primary)]"
       >
         {now === null ? <span className="invisible">00:00:00</span> : formatColombiaTime(now)}
       </time>

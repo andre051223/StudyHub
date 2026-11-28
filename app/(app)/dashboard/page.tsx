@@ -111,7 +111,7 @@ export default async function DashboardPage() {
           <div className="p-5 space-y-5 flex-1">
             <Link
               href="/timer"
-              className="flex items-center justify-center gap-2 w-full px-4 py-2.5 rounded-lg bg-[var(--color-primary)] text-white text-sm font-medium hover:bg-[var(--color-primary-dark)] transition-colors"
+              className="flex items-center justify-center gap-2 w-full px-4 py-2.5 rounded-lg bg-[var(--color-primary)] text-[var(--color-on-primary)] font-display text-sm font-semibold hover:bg-[var(--color-primary-dark)] transition-colors"
             >
               <Play size={15} />
               Iniciar sesión de estudio

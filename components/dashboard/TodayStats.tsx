@@ -59,7 +59,7 @@ export function TodayStats({ sessions, dailyGoal }: Props) {
           <h2 className="text-eyebrow">Meta de hoy</h2>
         </div>
 
-        <p className="text-3xl font-bold text-[var(--color-text)] tabular-nums">
+        <p className="figure-display text-3xl text-[var(--color-text)]">
           {data ? formatMinutes(data.summary.minutesToday) : PENDING}
           <span className="text-base font-medium text-[var(--color-gray-mid)]">
             {' '}/ {formatMinutes(dailyGoal)}
@@ -94,7 +94,7 @@ export function TodayStats({ sessions, dailyGoal }: Props) {
           <h2 className="text-eyebrow">Racha</h2>
         </div>
 
-        <p className="text-3xl font-bold text-orange-500 dark:text-orange-400 tabular-nums">
+        <p className="figure-display text-3xl text-orange-500 dark:text-orange-400">
           {data ? data.summary.currentStreak : PENDING}
           <span className="text-base font-medium text-[var(--color-gray-mid)]">
             {' '}
@@ -120,7 +120,7 @@ export function TodayStats({ sessions, dailyGoal }: Props) {
           <h2 className="text-eyebrow">Últimos 7 días</h2>
         </div>
 
-        <p className="text-3xl font-bold text-[var(--color-text)] tabular-nums">
+        <p className="figure-display text-3xl text-[var(--color-text)]">
           {data ? formatMinutes(data.summary.minutesThisWeek) : PENDING}
         </p>
 

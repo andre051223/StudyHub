@@ -1,8 +1,8 @@
 # StudyHub
 
-> Plataforma web full-stack para estudiantes y autodidactas que centraliza las herramientas del flujo de estudio diario: cuadernos digitales con texto, escritura con lápiz, formas y gráficas; tareas en la Matriz de Eisenhower; temporizador de estudio con estadísticas, y un tracker de hábitos.
+> Plataforma web full-stack para estudiantes y autodidactas que centraliza las herramientas del flujo de estudio diario: cuadernos digitales con texto, escritura con lápiz, formas y gráficas; tareas en la Matriz de Eisenhower; tiempo de estudio (trabajo profundo y cronómetro) con estadísticas, y un tracker de hábitos.
 
-La app está en español, su color de marca es el verde `#67b31f`, e incluye modo claro/oscuro y capacidades PWA (instalable, service worker, lectura de apuntes sin conexión).
+La app está en español y su diseño se inspira en la Fórmula 1: neutros de carbono, tipografía técnica (Titillium Web) y un único color de acento. El acento por defecto es el verde de marca `#67b31f`, y cada usuario puede cambiarlo por el de su equipo de F1 favorito. Incluye modo claro/oscuro, barra lateral contraíble y capacidades PWA (instalable, service worker, lectura de apuntes sin conexión).
 
 ---
 
@@ -32,10 +32,10 @@ StudyHub es una aplicación web construida con **Next.js 16** y **Supabase** que
 - **Notas en cuadernos** al estilo OneNote (Cuaderno → Sección → Página). Cada página mezcla texto con formato completo (Tiptap), **escritura con lápiz** (S Pen, Apple Pencil, Surface Pen, Wacom, ratón o dedo) con sensibilidad a la presión y rechazo de palma, **formas** y **gráficas** (de datos, plano cartesiano y funciones y = f(x)), sobre papel en blanco, rayado, cuadriculado o punteado. Con etiquetas y búsqueda full-text en español.
 - **Tareas** organizadas en la Matriz de Eisenhower con tablero Kanban de 4 cuadrantes y drag & drop.
 - **Agenda** semanal de fechas límite: donde la matriz responde «qué es importante», la agenda responde «qué me cae encima esta semana».
-- **Temporizador** de estudio en modo simple (cuenta regresiva), cronómetro (stopwatch) o Pomodoro configurable, que puede apuntar a una tarea concreta, con ventana flotante, historial de sesiones, estadísticas visuales y metas diarias/semanales.
+- **Tiempo de estudio** en dos modos, **Trabajo profundo** (cuenta regresiva de 10 a 45 minutos) y **cronómetro**, más el registro manual. Cada sesión puede apuntar a una tarea concreta, con ventana flotante, historial, estadísticas visuales y metas diarias/semanales.
 - **Desarrollo personal**: tracker de hábitos de sí/no o con meta numérica, con cumplimiento diario, semanal, mensual y anual, rachas, gráfica y mapa de calor.
 
-Se apoya en un **dashboard** de resumen (con la hora exacta de Colombia, sincronizada con el servidor), **categorías/materias** compartidas entre tareas y sesiones, una **búsqueda global** sobre notas y tareas accesible con `Ctrl+K`, **modo claro/oscuro** y capacidades **PWA** (instalable, con lectura de apuntes sin conexión). Todo con autenticación segura, datos aislados por usuario mediante Row Level Security, diseño responsivo y una capa completa de servicios web **REST** y **SOAP** que expone la lógica de negocio como API consumible desde cualquier cliente.
+Se apoya en un **dashboard** de resumen (con la hora exacta de Colombia, sincronizada con el servidor), **categorías/materias** compartidas entre tareas y sesiones, una pantalla de **Configuración** (apariencia, categorías, metas y sonido), un **perfil** con número de piloto y equipo favorito, una **búsqueda global** sobre notas y tareas accesible con `Ctrl+K`, **modo claro/oscuro** y capacidades **PWA** (instalable, con lectura de apuntes sin conexión). Todo con autenticación segura, datos aislados por usuario mediante Row Level Security, diseño responsivo y una capa completa de servicios web **REST** y **SOAP** que expone la lógica de negocio como API consumible desde cualquier cliente.
 
 ---
 
@@ -56,6 +56,8 @@ Se apoya en un **dashboard** de resumen (con la hora exacta de Colombia, sincron
 | Gráficas | Recharts | 3 | Estadísticas, hábitos y gráficas de datos dentro de las páginas |
 | Drag & drop | @dnd-kit | — | Accesible, optimizado para web |
 | Iconos | lucide-react | — | Set de iconos consistente |
+| Logos de equipos | simple-icons | 16.38.1 | SVG CC0 de 5 escuderías; el resto en `public/teams/` (marcas de sus dueños) |
+| Tipografía | next/font (Google) | — | Roboto (cuerpo), Titillium Web (rótulos y cifras), Caveat (páginas) |
 | Validación | Zod | v4 | Type-safe, integración directa con react-hook-form |
 | Formularios | react-hook-form | 7 | Sin re-renders innecesarios, API sencilla |
 | Fechas | date-fns | 4 | Modular y tree-shakeable |
@@ -81,8 +83,8 @@ StudyHub implementa el patrón **Modelo — Vista — Controlador** aprovechando
 │  ├── notes/NoteEditor.tsx       ← página: texto, tinta y objetos    │
 │  ├── habits/HabitsClient.tsx    ← tracker de hábitos                │
 │  ├── agenda/AgendaClient.tsx    ← semana de fechas límite           │
-│  ├── timer/TimerClient.tsx      ← temporizador (simple/crono/pomo.) │
-│  ├── categories/CategoriesClient.tsx  ← CRUD de categorías          │
+│  ├── timer/TimerClient.tsx      ← trabajo profundo y cronómetro     │
+│  ├── settings/SettingsClient.tsx  ← Configuración (+ categorías)    │
 │  └── shared/CommandPalette.tsx  ← búsqueda global (Ctrl+K)          │
 └──────────────────────┬──────────────────────────────────────────────┘
                        │ Server Actions o fetch a /api/* (REST)
@@ -194,7 +196,7 @@ StudyHub implementa el patrón **Modelo — Vista — Controlador** aprovechando
 > **Excepción: `createSessionAction`** no llama a `revalidatePath()`. Esa llamada obliga al
 > servidor a re-renderizar la página actual y devolverla en la misma respuesta, y hacía que
 > "Detener" tardara segundos. El reloj inserta la sesión en las listas desde el cliente y
-> refresca el resto en segundo plano (ver [Temporizador](#temporizador-de-estudio)).
+> refresca el resto en segundo plano (ver [Tiempo de estudio](#tiempo-de-estudio)).
 
 **Flujo de una petición SOAP (ejemplo: GetTaskStats):**
 
@@ -365,11 +367,11 @@ hace `upsert` directo sobre `habit_logs`.
 }
 ```
 
-Valores válidos para `mode`: `simple` · `stopwatch` · `pomodoro` · `manual`. La duración *planeada* depende del modo: 10–120 min en `simple`, 5–90 en `pomodoro`, y `null` obligatorio en `stopwatch` y `manual`, que no planean nada.
+Valores válidos para `mode`: `simple` («Trabajo profundo») · `stopwatch` · `manual`. La duración *planeada* depende del modo: 10–45 min en `simple`, y `null` obligatorio en `stopwatch` y `manual`, que no planean nada. `pomodoro` se acepta en el esquema por compatibilidad, pero el modo está retirado: crear una sesión con él devuelve un error. Las sesiones antiguas de Pomodoro se siguen pudiendo leer, editar y eliminar; al editar, cada modo conserva su rango histórico (10–120 en `simple`, 5–90 en `pomodoro`).
 
 `focus_rating` es opcional y admite `focused` · `ok` · `distracted`.
 
-`id` (UUID) es opcional y hace **idempotente** el registro: si se envía y ya existe una sesión del usuario con ese id, se devuelve la existente en lugar de crear otra. El temporizador lo genera al arrancar cada tramo, así que un guardado repetido (doble clic, reintento, dos pestañas) nunca duplica la sesión.
+`id` (UUID) es opcional y hace **idempotente** el registro: si se envía y ya existe una sesión del usuario con ese id, se devuelve la existente en lugar de crear otra. El reloj lo genera al arrancar cada sesión, así que un guardado repetido (doble clic, reintento, dos pestañas) nunca duplica la sesión.
 
 `PATCH` acepta cualquier subconjunto de los campos anteriores **salvo `mode`**: cómo se midió el tiempo es un hecho, no una preferencia, y poder reescribirlo dejaría el historial sin forma de distinguir lo cronometrado de lo registrado a mano.
 
@@ -548,7 +550,8 @@ studyhub/
 │   │   ├── forgot-password/          # Solicitud de recuperación por email
 │   │   └── reset-password/           # Restablecimiento de contraseña
 │   ├── (app)/                        # Rutas protegidas (requieren sesión)
-│   │   ├── layout.tsx                # Guard de sesión + Navbar + paleta de comandos
+│   │   ├── layout.tsx                # Guard de sesión + barra lateral + paleta de comandos
+│   │   │                             #   + TeamThemeSync (acento del equipo)
 │   │   │                             #   + TimerProvider/TimerIndicator (reloj global)
 │   │   ├── loading.tsx               # Esqueleto de carga del área autenticada
 │   │   ├── actions.ts                # searchAction — búsqueda global (Ctrl+K)
@@ -559,9 +562,10 @@ studyhub/
 │   │   ├── notes/[noteId]/           # Página: texto + tinta + formas y gráficas
 │   │   ├── tasks/                    # Kanban Eisenhower (page.tsx + actions.ts)
 │   │   ├── agenda/                   # Semana de fechas límite
-│   │   ├── timer/                    # Temporizador + estadísticas (page.tsx + actions.ts)
-│   │   ├── categories/               # CRUD de categorías (page.tsx + actions.ts)
-│   │   └── profile/                  # Perfil de usuario (page.tsx + actions.ts)
+│   │   ├── timer/                    # Tiempo de estudio + estadísticas (page.tsx + actions.ts)
+│   │   ├── configuracion/            # Apariencia, categorías, metas y sonido
+│   │   ├── categories/               # Redirige a /configuracion#categorias (+ actions.ts)
+│   │   └── profile/                  # Perfil: nombre, número de piloto y equipo (page.tsx + actions.ts)
 │   ├── api/                          # ← Capa de servicios web (REST + SOAP)
 │   │   ├── categories/               # route.ts · [id]/route.ts
 │   │   ├── tasks/                    # route.ts · [id]/route.ts
@@ -577,10 +581,11 @@ studyhub/
 │   ├── screenshots/[variant]/        # Capturas wide/narrow del manifest (PWA)
 │   ├── icon.tsx / apple-icon.tsx     # Favicons generados
 │   ├── manifest.ts                   # Web App Manifest: iconos, capturas y shortcuts
-│   ├── layout.tsx                    # Layout raíz (theme init, fuente, Toaster, SW)
+│   ├── layout.tsx                    # Layout raíz (tema, barra y equipo antes del primer
+│   │                                 #   render, fuentes, Toaster, SW)
 │   ├── loading.tsx                   # Esqueleto de carga de las rutas públicas
-│   ├── page.tsx                      # Landing pública
-│   └── globals.css                   # Tokens de tema (@theme) + estilos Tiptap
+│   ├── page.tsx                      # Landing pública (siempre con el verde de marca)
+│   └── globals.css                   # Tokens de carbono y acento, detalles F1, estilos Tiptap
 │
 ├── components/
 │   ├── landing/                      # ShowcaseSection, mockups
@@ -598,16 +603,23 @@ studyhub/
 │   ├── timer/                        # TimerProvider (motor global), TimerIndicator,
 │   │                                 #   TimerClient, MiniTimer, SessionHistory,
 │   │                                 #   SessionForm (alta y edición manual),
-│   │                                 #   StudyStats, StudyGoals, CategoryBreakdown,
-│   │                                 #   StudyHeatmap, StudyPatterns, focusRating
+│   │                                 #   StudyStats, StudyGoals, StudyGoalsForm,
+│   │                                 #   CategoryBreakdown, StudyHeatmap, StudyPatterns,
+│   │                                 #   focusRating
 │   ├── categories/                   # CategoriesClient, CategoryForm, CategoryList
-│   └── shared/                       # Navbar, CommandPalette, Modal, ConfirmProvider,
+│   ├── settings/                     # SettingsClient (Configuración)
+│   ├── f1/                           # TeamLogo, RacingAvatar, RacingNumberPicker,
+│   │                                 #   TeamPicker, TeamThemeSync, teamTheme
+│   └── shared/                       # Sidebar, CommandPalette, Modal, ConfirmProvider,
 │                                     #   ThemeToggle, ProfileClient, InstallPrompt,
 │                                     #   ServiceWorkerRegistrar, LocalTimestamp
 │
 ├── hooks/
 │   ├── useMediaQuery.ts              # Media query con useSyncExternalStore
-│   └── useLocalToday.ts              # Día local del usuario, estable entre renders
+│   ├── useLocalToday.ts              # Día local del usuario, estable entre renders
+│   ├── useHtmlPreference.ts          # Tema y barra lateral (atributo de <html> + localStorage)
+│   ├── useSoundPreference.ts         # Sonido al terminar una sesión
+│   └── useAutosave.ts                # Autoguardado del texto de las páginas
 │
 ├── lib/
 │   ├── supabase/
@@ -653,8 +665,9 @@ studyhub/
 │   ├── sw.js                         # Service worker (v4): precachea la página offline
 │   ├── offline.html                  # Sin conexión: lista el texto de las páginas guardadas
 │   ├── icons/                        # icon-192.png, icon-512.png
+│   ├── teams/                        # Logos de equipos que no están en simple-icons + FUENTES.md
 │   └── sounds/
-│       └── bell.wav                  # Sonido de notificación del temporizador
+│       └── bell.wav                  # Sonido al terminar una sesión de estudio
 │
 ├── scripts/
 │   ├── generate-icons.mjs            # Genera los PNG de iconos de la PWA
@@ -670,13 +683,14 @@ studyhub/
 │       ├── 006_task_sessions.sql             # study_sessions.task_id + política cruzada
 │       ├── 007_global_search.sql             # search_everything() + índice de tareas
 │       ├── 008_onboarding.sql                # Siembra de la cuenta nueva (trigger)
-│       ├── 009_study_insights.sql            # Estimación, calidad de sesión y Pomodoro
+│       ├── 009_study_insights.sql            # Estimación, calidad de sesión y Pomodoro (hoy retirado)
 │       ├── 010_habits.sql                    # habits + habit_logs (Desarrollo personal)
-│       └── 011_notebooks.sql                 # Cuadernos, secciones, papel y tinta (note_canvas)
+│       ├── 011_notebooks.sql                 # Cuadernos, secciones, papel y tinta (note_canvas)
+│       └── 012_profile_f1.sql                # Número de piloto y equipo favorito en profiles
 │
 ├── markdown/Claude.md          # Documento de arquitectura y convenciones (referencia canónica)
 ├── proxy.ts                    # Refresco de sesión en el borde (matcher explícito)
-├── vitest.config.mts           # Configuración de las pruebas (zona horaria fija)
+├── vitest.config.mts           # Configuración de las pruebas (zona horaria fija y alias @/)
 ├── .env.example                # Plantilla de variables de entorno
 └── next.config.ts              # Configuración de Next.js
 ```
@@ -777,36 +791,40 @@ importante»; la agenda responde «qué me cae encima esta semana», que era la 
 obligaba a mantener un calendario aparte.
 
 **Funcionalidades:**
-- Rejilla de lunes a domingo con navegación entre semanas, instantánea: las tareas con fecha se traen una vez y la semana la calcula el cliente.
+- Rejilla de domingo a sábado (la semana de toda la app) con navegación entre semanas, instantánea: las tareas con fecha se traen una vez y la semana la calcula el cliente.
 - Las tareas se agrupan por su **día natural en la zona horaria del usuario**. `tasks.deadline` es un `timestamptz` que guarda la medianoche UTC del día elegido en el `<input type="date">`; leerlo con los getters locales adelantaba un día todas las fechas al oeste de Greenwich. `lib/deadlines.ts` centraliza esa lectura.
 - Marcado de **vencidas** y color de borde por cuadrante, igual que en el Kanban.
 - Completar una tarea desde la propia agenda.
 
 ---
 
-### Temporizador de estudio
+### Tiempo de estudio
 
 Registra sesiones de estudio con estadísticas para seguimiento del hábito.
 
 **Modos:**
-- **Simple:** cuenta regresiva de duración libre de 10 a 120 minutos.
-- **Stopwatch:** cronómetro ascendente sin límite fijo.
-- **Pomodoro:** bloques de foco y descansos con duraciones configurables en el perfil (migración 009).
+- **Trabajo profundo** (`simple`): cuenta regresiva de 10 a 45 minutos, en pasos de 5.
+- **Cronómetro** (`stopwatch`): ascendente, sin límite fijo.
+- **Registro manual** (`manual`): estudio hecho sin la app, escrito después.
+
+El **Pomodoro se retiró**. No se crean sesiones nuevas con él, pero las antiguas se conservan:
+el historial las muestra con la etiqueta «Pomodoro» y siguen contando en las estadísticas, la
+racha y los mapas de calor. Si al actualizar había un bloque de foco en marcha, se guarda como
+sesión de cronómetro con su tiempo real.
 
 **Funcionalidades:**
 - **Reloj global:** el motor vive en `TimerProvider`, montado en el layout del área autenticada, así que la sesión sigue corriendo y se guarda al terminar aunque se navegue por notas, tareas o la agenda. Fuera de `/timer`, `TimerIndicator` muestra el reloj con sus controles.
 - **Ventana flotante** (`MiniTimer`, Document Picture-in-Picture, Chrome/Edge 116+): reloj siempre visible encima de otras aplicaciones, con pausar/detener e icono propio. Es un `createPortal` del mismo árbol de React, así que refleja cada clic en el mismo render.
 - **Controles instantáneos y a prueba de repeticiones:** pausar, detener o iniciar cambia el estado en el acto. El guardado va después y en segundo plano, y los clics repetidos se ignoran. Detener ocho veces seguidas registra una sola sesión.
 - **Fiable en segundo plano:** un Web Lock evita que Edge duerma la pestaña con el reloj en marcha, y el latido sale de un Worker, que no sufre el recorte de temporizadores de las pestañas ocultas. Con varias pestañas abiertas, el estado se sincroniza entre ellas.
-- **Sesión ligada a una tarea concreta** (migración 006): el selector lista las tareas pendientes y hereda su categoría. Es lo que conecta el temporizador con el Kanban en las dos direcciones — elegir sobre qué se estudia, y ver después cuánto se le dedicó.
+- **Sesión ligada a una tarea concreta** (migración 006): el selector lista las tareas pendientes y hereda su categoría. Es lo que conecta el reloj con el Kanban en las dos direcciones — elegir sobre qué se estudia, y ver después cuánto se le dedicó.
 - Estado del timer persistido en `localStorage` para sobrevivir recargas; el tiempo se calcula por timestamps (no por contadores) para funcionar en segundo plano.
-- **Notificaciones sonoras** (`public/sounds/bell.wav`) y **Web Notifications API** al completar.
+- **Aviso sonoro** (`public/sounds/bell.wav`, se puede desactivar en Configuración › Sonido) y **Web Notifications API** al completar.
 - **Historial** de sesiones con filtros (fecha, duración, categoría) y la tarea asociada.
 - **Estadísticas**: minutos por día (gráfica de barras, Recharts), **tabla de tiempo por categoría** ordenable y filtrable por día / semana / mes con comparativa contra el periodo anterior, **mapa de calor de constancia** (desde tu primera sesión, con un techo de un año), **franja horaria favorita** y **calidad percibida** de las sesiones, racha actual, categoría top del mes y promedio diario.
 - **Registro manual** de sesiones estudiadas sin la app, y **edición o borrado** de cualquier sesión del historial.
-- **Pomodoro configurable** (foco, descanso, descanso largo y bloques por tanda). Las fases no se encadenan solas: al terminar un bloque, el usuario elige si iniciar el descanso o pasar al siguiente bloque. Cada bloque de foco se guarda como su propia sesión.
-- **Estimación por tarea** contrastada con el tiempo realmente dedicado, en el Kanban y en el propio temporizador.
-- **Metas** diaria y semanal más los ajustes del Pomodoro (`StudyGoals`), guardados en `profiles` (`daily_goal_minutes`, `weekly_goal_minutes`, `pomodoro_*`).
+- **Estimación por tarea** contrastada con el tiempo realmente dedicado, en el Kanban y en el propio reloj.
+- **Metas** diaria y semanal (`StudyGoals`; la semana va de domingo a sábado), guardadas en `profiles` (`daily_goal_minutes`, `weekly_goal_minutes`). Se editan aquí o en Configuración, con el mismo formulario.
 
 > Todas las métricas salen de `lib/stats.ts`, que es la única implementación. Suman
 > `actual_duration_seconds` —lo realmente estudiado— y no `duration_minutes` —lo planeado—, y
@@ -841,9 +859,22 @@ justo en el cambio de segundo.
 
 ---
 
-### Categorías
+### Configuración
 
-CRUD de materias/áreas compartidas entre tareas y sesiones (listar, crear, renombrar, recolorear, eliminar). Constraints de unicidad, longitud y color hex a nivel de base de datos. Mutaciones vía Server Actions (`actions.ts`) y/o API REST.
+Pantalla `/configuracion`, accesible desde el menú de usuario de la barra lateral, el panel móvil y `Ctrl+K`. Cada sección tiene su ancla:
+
+- **Apariencia:** tema claro u oscuro y barra lateral normal o contraída, sincronizados con los controles de la barra.
+- **Categorías:** CRUD de materias/áreas compartidas entre tareas y sesiones (listar, crear, renombrar, recolorear, eliminar). Constraints de unicidad, longitud y color hex a nivel de base de datos. Mutaciones vía Server Actions (`categories/actions.ts`) y/o API REST. La antigua ruta `/categories` redirige aquí.
+- **Metas de estudio:** metas diaria y semanal, con la misma validación que en Tiempo de estudio.
+- **Sonido:** activar o desactivar la campana al terminar una sesión (por defecto, activada).
+
+---
+
+### Perfil y equipo favorito
+
+- **Número de piloto** del 1 al 99 para el avatar (sin número, se ven las iniciales).
+- **Equipo favorito** entre los 11 de la temporada 2026 de F1, con su logo oficial. Su color pasa a ser el **acento de toda la app** al instante, con vista previa antes de guardar y sin parpadeo al recargar. Las variantes de cada tema y el color del texto encima del acento se calculan por contraste (`lib/f1/teams.ts`), así ningún equipo queda ilegible.
+- Los logos son marcas registradas de sus dueños, usadas en un proyecto personal sin fines comerciales (ver `public/teams/FUENTES.md`).
 
 ---
 
@@ -901,14 +932,15 @@ cp .env.example .env.local
 # supabase/migrations/009_study_insights.sql
 # supabase/migrations/010_habits.sql
 # supabase/migrations/011_notebooks.sql
+# supabase/migrations/012_profile_f1.sql
 
 # 5. Iniciar el servidor de desarrollo
 npm run dev
 ```
 
 > El orden importa: cada migración asume el estado que deja la anterior. Quedarse en la 004
-> deja una base que arranca pero en la que fallan la búsqueda global, el temporizador ligado
-> a tareas y la siembra de las cuentas nuevas.
+> deja una base que arranca pero en la que fallan la búsqueda global, las sesiones ligadas
+> a tareas y la siembra de las cuentas nuevas. Sin la 012, guardar el perfil falla.
 
 Abre [http://localhost:3000](http://localhost:3000) en el navegador.
 
@@ -1025,8 +1057,8 @@ sembrar una cuenta de pruebas a mano).
 - `study_sessions.focus_rating` (nullable, `focused`/`ok`/`distracted`): dos sesiones de 50
   minutos no valen lo mismo. Es texto con CHECK y no un enum nuevo porque son tres valores
   de producto, y ampliar un enum obliga a un `ALTER TYPE` irreversible.
-- `profiles.pomodoro_*`: el modo Pomodoro estaba retirado de la interfaz porque sus tiempos
-  eran constantes en el cliente. Con la configuración en el perfil vuelve a ser un modo real.
+- `profiles.pomodoro_*`: configuración del ciclo Pomodoro. **Obsoletas:** el modo se retiró
+  después y la app ya no las lee; se conservan en la base junto con el historial.
 - `study_mode += 'manual'`: hasta ahora una sesión estudiada sin la app solo se podía dar de
   alta mintiendo sobre el modo, y el historial no podía distinguir lo cronometrado de lo
   recordado.
@@ -1056,6 +1088,15 @@ sembrar una cuenta de pruebas a mano).
   sección (lo necesita la nota de bienvenida de la 008).
 - **No borra** `folders` ni `notes.folder_id`: quedan obsoletas hasta confirmar el traspaso.
   Es idempotente (`legacy_folder_id` evita duplicar cuadernos) y va en una transacción.
+
+### `012_profile_f1.sql` — Número de piloto y equipo favorito
+
+- `profiles.racing_number` (`smallint`, nullable, CHECK 1–99): el número del avatar.
+- `profiles.favorite_team` (`text`, nullable, CHECK con los 11 slugs de `F1_TEAM_SLUGS`): el
+  equipo cuyo color pasa a ser el acento. `lib/f1/teams.test.ts` lee este archivo y comprueba
+  que la lista coincide con la del código.
+- No toca las políticas: `profiles_update_own` (001) no restringe columnas, así que ya cubre
+  las nuevas. No borra nada y es reejecutable.
 
 ---
 

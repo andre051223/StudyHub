@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useRef, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { format } from 'date-fns';
 import { es } from 'date-fns/locale';
 import { Check, ChevronLeft, ChevronRight, Flame, Lock } from 'lucide-react';
@@ -14,12 +14,12 @@ import {
   habitRangeCompletion,
   isEvaluableDay,
   logKey,
-  monthDays,
   monthRange,
   parseDayKey,
   periodCompletion,
   WEEKDAY_LETTERS,
   type LogIndex,
+  type TrackerDay,
 } from '@/lib/habits';
 import { cn } from '@/lib/utils';
 import { formatHabitValue } from './habitIcons';
@@ -35,10 +35,21 @@ interface Props {
   now: Date;
   year: number;
   month: number;
+  /**
+   * Columnas de la cuadrícula (`trackerDays` de lib/habits.ts): los días del
+   * mes y, en el mes en curso, los del mes anterior desde el domingo de la
+   * semana actual.
+   */
+  days: TrackerDay[];
+  /** Domingo de la semana en curso: la columna que se deja pegada a «Hábito». */
+  anchorKey: string | null;
+  /** Sube cada vez que se pulsa «Hoy», para volver a la columna ancla aunque ya se esté en el mes. */
+  anchorRequest: number;
   floorKey: string;
   canGoBack: boolean;
   onPrevMonth: () => void;
   onNextMonth: () => void;
+  onToday: () => void;
   onSetValue: (habit: Habit, dayKey: string, value: number) => void;
 }
 
@@ -55,6 +66,10 @@ interface PopoverState {
  * `aria-disabled`, para que la navegación con flechas no salte huecos). La
  * cuadrícula usa *roving tabindex*: solo una celda entra en el orden de
  * tabulación y las flechas mueven el foco dentro.
+ *
+ * En el mes en curso, la primera columna visible junto a «Hábito» es el
+ * domingo de la semana actual (`anchorKey`): el contenedor se desplaza hasta
+ * ella al montar y al pulsar «Hoy». Los días anteriores siguen a la izquierda.
  */
 export function HabitTracker({
   rows,
@@ -63,17 +78,48 @@ export function HabitTracker({
   now,
   year,
   month,
+  days,
+  anchorKey,
+  anchorRequest,
   floorKey,
   canGoBack,
   onPrevMonth,
   onNextMonth,
+  onToday,
   onSetValue,
 }: Props) {
-  const days = useMemo(() => monthDays(year, month), [year, month]);
+  // «Mes» y su porcentaje siguen midiendo solo el mes visible, aunque la
+  // cuadrícula incluya días del anterior.
   const range = useMemo(() => monthRange(new Date(year, month, 1)), [year, month]);
   const todayKey = localDayKey(now);
   const tableRef = useRef<HTMLTableElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const habitHeaderRef = useRef<HTMLTableCellElement>(null);
+  const lastAnchorRequest = useRef<number | null>(null);
   const [popover, setPopover] = useState<PopoverState | null>(null);
+
+  // Desplazamiento horizontal: con ancla, la columna del domingo queda justo
+  // después de la columna fija «Hábito»; sin ancla (otros meses), al día 1.
+  // Va en un layout effect para que el primer pintado ya salga desplazado.
+  useLayoutEffect(() => {
+    const container = scrollRef.current;
+    if (!container) return;
+    // Solo «Hoy» se anima; la carga inicial y el cambio de mes son instantáneos.
+    const fromToday = lastAnchorRequest.current !== null && lastAnchorRequest.current !== anchorRequest;
+    lastAnchorRequest.current = anchorRequest;
+
+    let left = 0;
+    if (anchorKey) {
+      const column = container.querySelector<HTMLElement>(`th[data-day-key="${anchorKey}"]`);
+      if (column) {
+        const offset =
+          column.getBoundingClientRect().left - container.getBoundingClientRect().left + container.scrollLeft;
+        left = Math.max(0, offset - (habitHeaderRef.current?.offsetWidth ?? 0));
+      }
+    }
+    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    container.scrollTo({ left, behavior: fromToday && !reduceMotion ? 'smooth' : 'auto' });
+  }, [anchorKey, anchorRequest, year, month]);
 
   const todayCol = days.findIndex((d) => d.key === todayKey);
   const [active, setActive] = useState<{ row: number; col: number }>({
@@ -85,6 +131,11 @@ export function HabitTracker({
   const activeCol = Math.min(active.col, days.length - 1);
 
   const monthLabel = format(new Date(year, month, 1), "LLLL 'de' yyyy", { locale: es });
+  // Si la cuadrícula empieza en el mes anterior, el lector de pantalla lo anuncia.
+  const firstOutside = days[0]?.outside ? days[0] : null;
+  const tableLabel = firstOutside
+    ? `Tracker de hábitos de ${monthLabel}, desde el ${format(firstOutside.date, "d 'de' LLLL", { locale: es })}`
+    : `Tracker de hábitos de ${monthLabel}`;
 
   function focusCell(row: number, col: number) {
     const r = Math.max(0, Math.min(rows.length - 1, row));
@@ -126,6 +177,15 @@ export function HabitTracker({
         <div className="flex items-center gap-1">
           <button
             type="button"
+            onClick={onToday}
+            aria-label="Ir a la semana actual"
+            title="Ir a la semana actual"
+            className="h-9 px-3 rounded-lg text-sm font-display font-semibold text-[var(--color-text-soft)] hover:bg-[var(--color-gray-light)] hover:text-[var(--color-text)] transition-colors"
+          >
+            Hoy
+          </button>
+          <button
+            type="button"
             onClick={onPrevMonth}
             disabled={!canGoBack}
             aria-label="Mes anterior"
@@ -144,11 +204,12 @@ export function HabitTracker({
         </div>
       </div>
 
-      <div className="overflow-auto max-h-[70vh] pb-3">
-        <table ref={tableRef} role="grid" aria-label={`Tracker de hábitos de ${monthLabel}`} className="border-separate border-spacing-0 text-sm">
+      <div ref={scrollRef} className="overflow-auto max-h-[70vh] pb-3">
+        <table ref={tableRef} role="grid" aria-label={tableLabel} className="border-separate border-spacing-0 text-sm">
           <thead>
             <tr>
               <th
+                ref={habitHeaderRef}
                 scope="col"
                 className="sticky left-0 top-0 z-30 bg-[var(--color-surface)] text-left px-5 py-2 text-eyebrow min-w-[180px] max-w-[220px]"
               >
@@ -160,17 +221,28 @@ export function HabitTracker({
                   <th
                     key={d.key}
                     scope="col"
+                    data-day-key={d.key}
                     className="sticky top-0 z-20 bg-[var(--color-surface)] px-0.5 py-1 font-normal"
                   >
                     <span
                       className={cn(
                         'flex flex-col items-center justify-center w-8 rounded-md py-0.5 leading-tight',
-                        isToday ? 'bg-[var(--color-primary)] text-white' : 'text-[var(--color-text-soft)]',
+                        isToday
+                          ? 'bg-[var(--color-primary)] text-[var(--color-on-primary)]'
+                          : d.outside
+                          ? // Días del mes anterior: tono más suave y su mes debajo.
+                            'text-[var(--color-gray-mid)] border border-dashed border-[var(--color-gray-border)]'
+                          : 'text-[var(--color-text-soft)]',
                         d.key < floorKey && 'opacity-40'
                       )}
                     >
                       <span className="text-[10px]">{WEEKDAY_LETTERS[d.weekday]}</span>
                       <span className="text-xs font-semibold tabular-nums">{d.day}</span>
+                      {d.outside && (
+                        <span className="text-[9px] leading-none pb-0.5">
+                          {format(d.date, 'LLL', { locale: es }).replace('.', '')}
+                        </span>
+                      )}
                     </span>
                   </th>
                 );

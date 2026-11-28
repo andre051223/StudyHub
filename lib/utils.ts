@@ -50,3 +50,19 @@ export function getCircumference(radius: number): number {
  * `lib/deadlines.ts`. Sus helpers viven allí en lugar de aquí para que no se
  * confundan con `formatDate()`, que sí formatea instantes reales.
  */
+
+/**
+ * Iniciales del avatar: las dos primeras palabras del nombre o, sin nombre,
+ * la primera letra del correo.
+ */
+export function initialsOf(name?: string | null, email?: string | null): string {
+  const words = name?.trim().split(/\s+/).filter(Boolean) ?? [];
+  if (words.length > 0) {
+    return words
+      .slice(0, 2)
+      .map((w) => w[0])
+      .join('')
+      .toUpperCase();
+  }
+  return email?.[0]?.toUpperCase() ?? 'U';
+}

@@ -1,51 +1,64 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
 import { Sun, Moon } from 'lucide-react';
+import { readPreference, THEME_PREFERENCE, useTheme } from '@/hooks/useHtmlPreference';
+import { cn } from '@/lib/utils';
 
-type Theme = 'light' | 'dark';
-const STORAGE_KEY = 'studyhub_theme';
+interface Props {
+  /**
+   * `icon`: botón cuadrado (barra móvil). `row`: fila con icono y texto, con
+   * la misma forma que los enlaces de la barra lateral.
+   */
+  variant?: 'icon' | 'row';
+  className?: string;
+}
 
-export function ThemeToggle() {
-  // Inicia siempre en 'light' para que el HTML del servidor y el primer render
-  // del cliente coincidan: si difieren, React descarta el árbol servido y al
-  // regenerarlo se pierde el data-theme que fijó el script anti-FOUC.
-  const [theme, setTheme] = useState<Theme>('light');
+export function ThemeToggle({ variant = 'icon', className }: Props) {
+  // El valor sale de `useSyncExternalStore` (ver hooks/useHtmlPreference.ts):
+  // el servidor y el primer render del cliente dan 'light' y el cliente se
+  // corrige después, así que el HTML servido coincide y no se descarta el
+  // data-theme que fijó el script anti-FOUC.
+  const [theme, setTheme] = useTheme();
 
+  // Reaplica el atributo por si otra parte de la página provocó una
+  // regeneración de hidratación que lo haya borrado de <html>.
   useEffect(() => {
-    let initial: Theme = 'light';
-    try {
-      const stored = localStorage.getItem(STORAGE_KEY) as Theme | null;
-      initial =
-        stored ??
-        (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
-    } catch {}
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- hidratación desde localStorage
-    setTheme(initial);
-    // Reaplica el atributo por si otra parte de la página provocó una
-    // regeneración de hidratación que lo haya borrado de <html>.
-    document.documentElement.dataset.theme = initial;
+    document.documentElement.dataset.theme = readPreference(THEME_PREFERENCE);
   }, []);
 
-  function toggle() {
-    const next: Theme = theme === 'dark' ? 'light' : 'dark';
-    setTheme(next);
-    document.documentElement.dataset.theme = next;
-    try {
-      localStorage.setItem(STORAGE_KEY, next);
-    } catch {}
-  }
-
   const isDark = theme === 'dark';
+  const label = isDark ? 'Modo claro' : 'Modo oscuro';
+  const Icon = isDark ? Sun : Moon;
+
+  if (variant === 'row') {
+    return (
+      <button
+        type="button"
+        onClick={() => setTheme(isDark ? 'light' : 'dark')}
+        aria-label={isDark ? 'Activar modo claro' : 'Activar modo oscuro'}
+        title={label}
+        className={cn('sidebar-item', className)}
+      >
+        <Icon size={18} strokeWidth={2.25} aria-hidden className="shrink-0" />
+        <span className="sidebar-label">{label}</span>
+        <span className="sidebar-tip" aria-hidden>{label}</span>
+      </button>
+    );
+  }
 
   return (
     <button
-      onClick={toggle}
+      type="button"
+      onClick={() => setTheme(isDark ? 'light' : 'dark')}
       aria-label={isDark ? 'Activar modo claro' : 'Activar modo oscuro'}
-      title={isDark ? 'Modo claro' : 'Modo oscuro'}
-      className="flex items-center justify-center w-9 h-9 rounded-lg text-[var(--color-text-soft)] hover:bg-[var(--color-gray-light)] hover:text-[var(--color-text)] transition-colors"
+      title={label}
+      className={cn(
+        'flex items-center justify-center w-9 h-9 rounded-lg text-[var(--color-text-soft)] hover:bg-[var(--color-gray-light)] hover:text-[var(--color-text)] transition-colors',
+        className
+      )}
     >
-      {isDark ? <Sun size={18} /> : <Moon size={18} />}
+      <Icon size={18} strokeWidth={2.25} />
     </button>
   );
 }

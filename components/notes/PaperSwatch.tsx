@@ -20,7 +20,7 @@ export function PaperSwatch({ type, selected, onSelect, size = 'md' }: Props) {
       className={cn(
         'flex flex-col items-center gap-1.5 rounded-lg p-1.5 border-2 transition-colors',
         selected
-          ? 'border-[var(--color-primary)] bg-[#67b31f1a]'
+          ? 'border-[var(--color-primary)] bg-[var(--color-primary-soft)]'
           : 'border-transparent hover:bg-[var(--color-gray-light)]'
       )}
     >

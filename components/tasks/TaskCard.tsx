@@ -95,7 +95,7 @@ export function TaskCard({ task, onToggleComplete, onClick, isDragging, compact 
             }`}
           >
             {task.completed && (
-              <svg className="w-2.5 h-2.5 text-white" viewBox="0 0 10 8" fill="none">
+              <svg className="w-2.5 h-2.5 text-[var(--color-on-primary)]" viewBox="0 0 10 8" fill="none">
                 <path d="M1 4l3 3 5-6" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
               </svg>
             )}

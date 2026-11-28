@@ -13,7 +13,7 @@ export const SELECT =
   'h-9 pointer-coarse:h-11 rounded-lg border border-[var(--color-gray-border)] bg-[var(--color-surface)] text-sm text-[var(--color-text)] px-2 focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)]';
 
 const IDLE = 'text-[var(--color-text-soft)] hover:bg-[var(--color-gray-light)]';
-const ON = 'bg-[var(--color-primary)] text-white';
+const ON = 'bg-[var(--color-primary)] text-[var(--color-on-primary)]';
 
 /**
  * Evita que pulsar un botón le quite el foco al editor: sin esto, en tablet
@@ -139,7 +139,7 @@ export function RibbonPopover({ label, trigger, children, active, width = 240, b
         aria-expanded={open}
         aria-label={label}
         title={label}
-        className={cn(BTN, 'gap-0.5 px-1.5', active ? 'bg-[#67b31f1a] text-[var(--color-primary)]' : IDLE)}
+        className={cn(BTN, 'gap-0.5 px-1.5', active ? 'bg-[var(--color-primary-soft)] text-[var(--color-primary)]' : IDLE)}
       >
         {trigger}
         {!bare && <ChevronDown size={12} className="opacity-60" />}
@@ -177,7 +177,7 @@ export function MenuItem({
       aria-pressed={selected}
       className={cn(
         'w-full flex items-center gap-2 text-left text-sm px-2.5 h-9 pointer-coarse:h-11 rounded-md transition-colors',
-        selected ? 'bg-[#67b31f1a] text-[var(--color-primary)] font-medium' : 'text-[var(--color-text)] hover:bg-[var(--color-gray-light)]'
+        selected ? 'bg-[var(--color-primary-soft)] text-[var(--color-primary)] font-medium' : 'text-[var(--color-text)] hover:bg-[var(--color-gray-light)]'
       )}
     >
       {children}

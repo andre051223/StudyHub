@@ -194,7 +194,7 @@ export function SessionForm({
       description={
         isEditing
           ? undefined
-          : 'Para el estudio que hiciste sin el temporizador. Quedará marcado como registro manual.'
+          : 'Para el estudio que hiciste sin cronometrarlo en la app. Quedará marcado como registro manual.'
       }
       dismissable={!busy}
     >
@@ -349,7 +349,7 @@ export function SessionForm({
             <button
               type="submit"
               disabled={busy}
-              className="flex items-center gap-2 px-4 py-2 text-sm bg-[var(--color-primary)] text-white rounded-lg hover:bg-[var(--color-primary-dark)] disabled:opacity-60 transition-colors"
+              className="flex items-center gap-2 px-4 py-2 text-sm bg-[var(--color-primary)] text-[var(--color-on-primary)] font-display font-semibold rounded-lg hover:bg-[var(--color-primary-dark)] disabled:opacity-60 transition-colors"
             >
               {saving && <Loader2 size={14} className="animate-spin" />}
               Guardar

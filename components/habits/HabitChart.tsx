@@ -70,7 +70,7 @@ export function HabitChart({ habits, index, now }: Props) {
               className={cn(
                 'px-3 py-1 text-sm rounded-md transition-colors',
                 range === r.value
-                  ? 'bg-[var(--color-primary)] text-white'
+                  ? 'bg-[var(--color-primary)] text-[var(--color-on-primary)]'
                   : 'text-[var(--color-text-soft)] hover:bg-[var(--color-gray-light)]'
               )}
             >

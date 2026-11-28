@@ -54,7 +54,7 @@ export function CategoriesClient({ initialCategories }: Props) {
         </span>
         <button
           onClick={openCreate}
-          className="flex items-center gap-2 px-4 py-2 text-sm font-medium text-[var(--color-primary)] border border-[var(--color-primary)] rounded-lg hover:bg-[#67b31f1a] transition-colors"
+          className="flex items-center gap-2 px-4 py-2 text-sm font-medium text-[var(--color-primary)] border border-[var(--color-primary)] rounded-lg hover:bg-[var(--color-primary-soft)] transition-colors"
         >
           <Plus size={15} />
           Nueva categoría

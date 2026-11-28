@@ -22,10 +22,11 @@ const LEVEL_STYLE: Record<number, { background: string; opacity?: number }> = {
   4: { background: 'var(--color-primary)', opacity: 1 },
 };
 
-const WEEKDAY_LABELS = ['Lun', '', 'Mié', '', 'Vie', '', ''];
+/** Filas de domingo a sábado; solo se etiquetan lunes, miércoles y viernes. */
+const WEEKDAY_LABELS = ['', 'Lun', '', 'Mié', '', 'Vie', ''];
 const CELL = 11;
 
-/** Mapa de calor anual del cumplimiento diario (lunes a domingo por columna). */
+/** Mapa de calor anual del cumplimiento diario (domingo a sábado por columna). */
 export function HabitHeatmap({ habits, index, floorKey, now }: Props) {
   const { weeks, monthLabels } = useMemo(() => {
     const grid = habitYearHeatmap(habits, index, floorKey, now);

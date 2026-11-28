@@ -97,7 +97,7 @@ export function PenToolbar({
               onClick={() => update({ tool: t })}
               className={cn(
                 BTN,
-                active ? 'bg-[var(--color-primary)] text-white' : 'text-[var(--color-text-soft)] hover:bg-[var(--color-gray-light)]'
+                active ? 'bg-[var(--color-primary)] text-[var(--color-on-primary)]' : 'text-[var(--color-text-soft)] hover:bg-[var(--color-gray-light)]'
               )}
             >
               <Icon size={17} />
@@ -165,7 +165,7 @@ export function PenToolbar({
           aria-label="Guardar el lápiz actual en una ranura de favoritos"
           className={cn(
             BTN,
-            editingFavorites ? 'text-[var(--color-primary)] bg-[#67b31f1a]' : 'text-[var(--color-text-soft)] hover:bg-[var(--color-gray-light)]',
+            editingFavorites ? 'text-[var(--color-primary)] bg-[var(--color-primary-soft)]' : 'text-[var(--color-text-soft)] hover:bg-[var(--color-gray-light)]',
             'disabled:opacity-40'
           )}
         >
@@ -285,7 +285,7 @@ export function PenToolbar({
           title="Regla: trazos rectos"
           className={cn(
             BTN,
-            settings.ruler ? 'bg-[#67b31f1a] text-[var(--color-primary)]' : 'text-[var(--color-text-soft)] hover:bg-[var(--color-gray-light)]'
+            settings.ruler ? 'bg-[var(--color-primary-soft)] text-[var(--color-primary)]' : 'text-[var(--color-text-soft)] hover:bg-[var(--color-gray-light)]'
           )}
         >
           <Ruler size={17} />

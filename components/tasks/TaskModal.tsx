@@ -273,7 +273,7 @@ export function TaskModal({ task, defaultQuadrant, categories, onSave, onDelete,
                 type="button"
                 onClick={handleAddSubtask}
                 aria-label="Agregar subtarea"
-                className="px-3 py-2 bg-[var(--color-primary)] text-white rounded-lg hover:bg-[var(--color-primary-dark)] transition-colors"
+                className="px-3 py-2 bg-[var(--color-primary)] text-[var(--color-on-primary)] font-display font-semibold rounded-lg hover:bg-[var(--color-primary-dark)] transition-colors"
               >
                 <Plus size={16} />
               </button>
@@ -308,7 +308,7 @@ export function TaskModal({ task, defaultQuadrant, categories, onSave, onDelete,
             <button
               type="submit"
               disabled={saving}
-              className="flex items-center gap-2 px-4 py-2 text-sm bg-[var(--color-primary)] text-white rounded-lg hover:bg-[var(--color-primary-dark)] disabled:opacity-60 transition-colors"
+              className="flex items-center gap-2 px-4 py-2 text-sm bg-[var(--color-primary)] text-[var(--color-on-primary)] font-display font-semibold rounded-lg hover:bg-[var(--color-primary-dark)] disabled:opacity-60 transition-colors"
             >
               {saving && <Loader2 size={14} className="animate-spin" />}
               Guardar

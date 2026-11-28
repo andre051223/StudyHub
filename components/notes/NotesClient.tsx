@@ -119,7 +119,7 @@ export function NotesClient({ initialNotebooks, sections, pages }: Props) {
         <button
           type="button"
           onClick={() => setForm({ open: true, notebook: null })}
-          className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium bg-[var(--color-primary)] text-white rounded-lg hover:bg-[var(--color-primary-dark)] transition-colors"
+          className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold bg-[var(--color-primary)] text-[var(--color-on-primary)] font-display rounded-lg hover:bg-[var(--color-primary-dark)] transition-colors"
         >
           <Plus size={16} />
           Nuevo cuaderno
@@ -149,7 +149,7 @@ export function NotesClient({ initialNotebooks, sections, pages }: Props) {
                 className={cn(
                   'text-xs px-2.5 py-1 rounded-full border transition-colors',
                   activeTag === tag
-                    ? 'bg-[var(--color-primary)] text-white border-[var(--color-primary)]'
+                    ? 'bg-[var(--color-primary)] text-[var(--color-on-primary)] border-[var(--color-primary)]'
                     : 'border-[var(--color-gray-border)] text-[var(--color-text-soft)] hover:border-[var(--color-primary)] hover:text-[var(--color-primary)]'
                 )}
               >

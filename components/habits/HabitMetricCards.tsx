@@ -44,7 +44,7 @@ function MetricCard({
   return (
     <section className="bg-[var(--color-surface)] rounded-xl p-4 sm:p-5 shadow-[var(--shadow-card)]">
       <h2 className="text-eyebrow mb-2">{title}</h2>
-      <p className="text-2xl sm:text-3xl font-bold text-[var(--color-text)] tabular-nums">
+      <p className="figure-display text-2xl sm:text-3xl text-[var(--color-text)]">
         {formatPercent(data?.current ?? null)}
       </p>
       <div

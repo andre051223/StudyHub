@@ -8,7 +8,7 @@ import {
   minutesOnDay,
   minutesSince,
   minutesThisWeek,
-  minutesSinceMonday,
+  minutesSinceWeekStart,
   dailyBuckets,
   currentStreak,
   dailyAverage,
@@ -85,19 +85,33 @@ describe('startOfLocalDay / startOfLocalWeek', () => {
     expect(localDayKey(d)).toBe('2026-08-22');
   });
 
-  it('startOfLocalWeek devuelve el lunes de esa semana', () => {
-    // 22/08/2026 es sábado; su lunes es el 17.
-    expect(localDayKey(startOfLocalWeek(NOW))).toBe('2026-08-17');
+  it('startOfLocalWeek devuelve el domingo de esa semana', () => {
+    // 22/08/2026 es sábado; su domingo es el 16.
+    expect(localDayKey(startOfLocalWeek(NOW))).toBe('2026-08-16');
   });
 
-  it('para un domingo devuelve el lunes anterior, no el siguiente', () => {
+  it('un domingo es su propio inicio de semana', () => {
     const domingo = new Date(2026, 7, 23, 10, 0);
-    expect(localDayKey(startOfLocalWeek(domingo))).toBe('2026-08-17');
+    expect(localDayKey(startOfLocalWeek(domingo))).toBe('2026-08-23');
   });
 
-  it('un lunes es su propio inicio de semana', () => {
+  it('para un lunes devuelve el domingo anterior, no el siguiente', () => {
     const lunes = new Date(2026, 7, 17, 9, 0);
-    expect(localDayKey(startOfLocalWeek(lunes))).toBe('2026-08-17');
+    expect(localDayKey(startOfLocalWeek(lunes))).toBe('2026-08-16');
+  });
+
+  it('el domingo de las 23:59 sigue en su propia semana, no en la anterior', () => {
+    const domingoNoche = new Date(2026, 7, 23, 23, 59);
+    expect(localDayKey(startOfLocalWeek(domingoNoche))).toBe('2026-08-23');
+  });
+
+  it('el sábado 28/11/2026 está en la semana del domingo 22/11/2026', () => {
+    const sabado = new Date(2026, 10, 28, 12, 0);
+    const start = startOfLocalWeek(sabado);
+    expect(localDayKey(start)).toBe('2026-11-22');
+    const end = new Date(start);
+    end.setDate(end.getDate() + 6);
+    expect(localDayKey(end)).toBe('2026-11-28');
   });
 });
 
@@ -150,13 +164,13 @@ describe('minutos estudiados', () => {
     expect(minutesThisWeek(sessions, NOW)).toBe(50);
   });
 
-  it('minutesSinceMonday solo cuenta desde el lunes de la semana en curso', () => {
+  it('minutesSinceWeekStart solo cuenta desde el domingo de la semana en curso', () => {
     const sessions = [
       session({ y: 2026, m: 8, d: 22 }, 30), // sábado, esta semana
-      session({ y: 2026, m: 8, d: 17 }, 20), // lunes, esta semana
-      session({ y: 2026, m: 8, d: 16 }, 99), // domingo anterior → fuera
+      session({ y: 2026, m: 8, d: 16 }, 20), // domingo, esta semana
+      session({ y: 2026, m: 8, d: 15 }, 99), // sábado anterior → fuera
     ];
-    expect(minutesSinceMonday(sessions, NOW)).toBe(50);
+    expect(minutesSinceWeekStart(sessions, NOW)).toBe(50);
   });
 });
 
@@ -336,7 +350,7 @@ describe('summarize', () => {
   it('devuelve ceros y null cuando no hay sesiones', () => {
     expect(summarize([], NOW)).toEqual({
       minutesThisWeek: 0,
-      minutesSinceMonday: 0,
+      minutesSinceWeekStart: 0,
       minutesToday: 0,
       currentStreak: 0,
       dailyAverage: 0,
@@ -366,8 +380,8 @@ describe('rangeStart', () => {
     expect(rangeStart('day', now)).toEqual(new Date(2026, 7, 22, 0, 0, 0, 0));
   });
 
-  it('«semana» arranca el lunes, no siete días atrás', () => {
-    expect(rangeStart('week', now)).toEqual(new Date(2026, 7, 17, 0, 0, 0, 0));
+  it('«semana» arranca el domingo, no siete días atrás', () => {
+    expect(rangeStart('week', now)).toEqual(new Date(2026, 7, 16, 0, 0, 0, 0));
   });
 
   it('«mes» arranca el día 1, no treinta días atrás', () => {
@@ -471,8 +485,8 @@ describe('categoryBreakdown', () => {
 });
 
 describe('comparePeriods', () => {
-  // Miércoles 19 de agosto de 2026, 12:00. La semana en curso lleva dos días
-  // y medio; la anterior tuvo siete.
+  // Miércoles 19 de agosto de 2026, 12:00. La semana en curso (desde el
+  // domingo 16) lleva tres días y medio; la anterior tuvo siete.
   const now = new Date(2026, 7, 19, 12, 0);
 
   it('recorta el periodo anterior al mismo avance, no lo compara entero', () => {
@@ -580,21 +594,21 @@ describe('heatmapWeeks / heatmapLevel', () => {
   // Miércoles 19 de agosto de 2026.
   const now = new Date(2026, 7, 19, 12, 0);
 
-  it('devuelve semanas completas de lunes a domingo', () => {
+  it('devuelve semanas completas de domingo a sábado', () => {
     const weeks = heatmapWeeks([], 4, now);
     expect(weeks).toHaveLength(4);
     expect(weeks.every((w) => w.length === 7)).toBe(true);
-    // La última columna es la semana en curso, que empieza el lunes 17.
-    expect(weeks[3][0].key).toBe('2026-08-17');
-    expect(weeks[3][6].key).toBe('2026-08-23');
+    // La última columna es la semana en curso, que empieza el domingo 16.
+    expect(weeks[3][0].key).toBe('2026-08-16');
+    expect(weeks[3][6].key).toBe('2026-08-22');
   });
 
   it('marca como futuros los días de esta semana que aún no han llegado', () => {
     const weeks = heatmapWeeks([], 2, now);
     const thisWeek = weeks[1];
-    // Lunes a miércoles ya pasaron; de jueves en adelante, no.
-    expect(thisWeek.slice(0, 3).some((d) => d.isFuture)).toBe(false);
-    expect(thisWeek.slice(3).every((d) => d.isFuture)).toBe(true);
+    // Domingo a miércoles ya pasaron; de jueves en adelante, no.
+    expect(thisWeek.slice(0, 4).some((d) => d.isFuture)).toBe(false);
+    expect(thisWeek.slice(4).every((d) => d.isFuture)).toBe(true);
   });
 
   it('agrupa los minutos por día local, no por día UTC', () => {
@@ -619,19 +633,19 @@ describe('heatmapWeeks / heatmapLevel', () => {
 });
 
 describe('heatmapWeekSpan', () => {
-  // Domingo 23 de agosto de 2026; el lunes de su semana es el 17.
+  // Domingo 23 de agosto de 2026: es el inicio de su propia semana.
   const now = new Date(2026, 7, 23, 12, 0);
 
   it('arranca en la semana de la primera sesión, no un año atrás', () => {
-    // Primera sesión: miércoles 8 de julio de 2026 → lunes 6 de julio.
-    // Del 6 de julio al 17 de agosto hay 6 semanas de diferencia; con la
-    // actual incluida, 7 columnas.
+    // Primera sesión: miércoles 8 de julio de 2026 → domingo 5 de julio.
+    // Del 5 de julio al 23 de agosto hay 7 semanas de diferencia; con la
+    // actual incluida, 8 columnas.
     const span = heatmapWeekSpan([session({ y: 2026, m: 7, d: 8 }, 30)], now);
-    expect(span).toBe(7);
+    expect(span).toBe(8);
 
     const weeks = heatmapWeeks([], span, now);
-    expect(weeks[0][0].key).toBe('2026-07-06');
-    expect(weeks[span - 1][0].key).toBe('2026-08-17');
+    expect(weeks[0][0].key).toBe('2026-07-05');
+    expect(weeks[span - 1][0].key).toBe('2026-08-23');
   });
 
   it('no pasa del techo aunque el historial sea más antiguo', () => {
@@ -640,7 +654,11 @@ describe('heatmapWeekSpan', () => {
   });
 
   it('una sola sesión de esta semana da una única columna', () => {
-    expect(heatmapWeekSpan([session({ y: 2026, m: 8, d: 19 }, 30)], now)).toBe(1);
+    expect(heatmapWeekSpan([session({ y: 2026, m: 8, d: 23 }, 30)], now)).toBe(1);
+  });
+
+  it('una sesión del sábado anterior ya es otra columna', () => {
+    expect(heatmapWeekSpan([session({ y: 2026, m: 8, d: 22 }, 30)], now)).toBe(2);
   });
 
   it('sin sesiones no calcula un rango vacío negativo', () => {

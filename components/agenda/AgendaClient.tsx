@@ -14,7 +14,8 @@ interface Props {
   tasks: Task[];
 }
 
-const WEEKDAYS = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
+/** Abreviatura por `Date.getDay()` (0 = domingo); la semana va de domingo a sábado. */
+const WEEKDAYS = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
 
 /** Color del borde izquierdo según el cuadrante, igual que en el Kanban. */
 const QUADRANT_ACCENT: Record<Task['quadrant'], string> = {
@@ -64,7 +65,9 @@ export function AgendaClient({ tasks: initialTasks }: Props) {
       return {
         key,
         date,
-        label: WEEKDAYS[i],
+        // Por el día real y no por la posición: así la etiqueta no depende de
+        // en qué día empiece la semana (lo decide startOfLocalWeek).
+        label: WEEKDAYS[date.getDay()],
         isToday: key === todayKey,
         tasks: byDay.get(key) ?? [],
       };

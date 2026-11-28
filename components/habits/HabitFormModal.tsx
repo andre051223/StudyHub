@@ -130,7 +130,7 @@ export function HabitFormModal({ open, habit, onClose, onSaved }: Props) {
                 className={cn(
                   'text-left rounded-lg border px-3 py-2 transition-colors',
                   kind === opt.value
-                    ? 'border-[var(--color-primary)] bg-[#67b31f1a]'
+                    ? 'border-[var(--color-primary)] bg-[var(--color-primary-soft)]'
                     : 'border-[var(--color-gray-border)] hover:bg-[var(--color-gray-light)]'
                 )}
               >
@@ -191,7 +191,7 @@ export function HabitFormModal({ open, habit, onClose, onSaved }: Props) {
                   className={cn(
                     'w-10 h-10 rounded-full text-sm font-medium border transition-colors',
                     active
-                      ? 'bg-[var(--color-primary)] border-[var(--color-primary)] text-white'
+                      ? 'bg-[var(--color-primary)] border-[var(--color-primary)] text-[var(--color-on-primary)]'
                       : 'border-[var(--color-gray-border)] text-[var(--color-text-soft)] hover:bg-[var(--color-gray-light)]'
                   )}
                 >
@@ -286,7 +286,7 @@ export function HabitFormModal({ open, habit, onClose, onSaved }: Props) {
           <button
             type="submit"
             disabled={saving}
-            className="px-4 py-2 text-sm font-medium bg-[var(--color-primary)] text-white rounded-lg hover:bg-[var(--color-primary-dark)] disabled:opacity-60 transition-colors flex items-center gap-2"
+            className="px-4 py-2 text-sm font-semibold bg-[var(--color-primary)] text-[var(--color-on-primary)] font-display rounded-lg hover:bg-[var(--color-primary-dark)] disabled:opacity-60 transition-colors flex items-center gap-2"
           >
             {saving && <Loader2 size={14} className="animate-spin" />}
             {editing ? 'Guardar cambios' : 'Crear hábito'}

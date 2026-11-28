@@ -39,8 +39,11 @@ const LEVEL_STYLE: Record<number, { background: string; opacity?: number }> = {
   4: { background: 'var(--color-primary)', opacity: 1 },
 };
 
-/** Solo se etiquetan lunes, miércoles y viernes: con siete no cabe el texto. */
-const WEEKDAY_LABELS = ['Lun', '', 'Mié', '', 'Vie', '', ''];
+/**
+ * Filas de domingo a sábado (startOfLocalWeek). Solo se etiquetan lunes,
+ * miércoles y viernes: con siete no cabe el texto.
+ */
+const WEEKDAY_LABELS = ['', 'Lun', '', 'Mié', '', 'Vie', ''];
 
 interface Props {
   /** Sesiones ya filtradas a completadas por el componente padre. */
@@ -53,7 +56,7 @@ export function StudyHeatmap({ sessions }: Props) {
     const grid = heatmapWeeks(sessions, weekCount);
     const past = grid.flat().filter((d) => !d.isFuture);
 
-    // Una etiqueta de mes en la primera columna cuyo lunes cae en un mes
+    // Una etiqueta de mes en la primera columna cuyo domingo cae en un mes
     // distinto al de la columna anterior.
     const labels: { index: number; label: string }[] = [];
     let lastMonth = -1;

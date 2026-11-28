@@ -98,10 +98,10 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
               <button
                 type="button"
                 onClick={() => settle(true)}
-                className={`rounded-lg px-4 py-2 text-sm font-medium text-white transition-colors ${
+                className={`rounded-lg px-4 py-2 text-sm font-semibold font-display transition-colors ${
                   danger
-                    ? 'bg-red-600 hover:bg-red-700'
-                    : 'bg-[var(--color-primary)] hover:bg-[var(--color-primary-dark)]'
+                    ? 'bg-red-600 text-white hover:bg-red-700'
+                    : 'bg-[var(--color-primary)] text-[var(--color-on-primary)] hover:bg-[var(--color-primary-dark)]'
                 }`}
               >
                 {options.confirmLabel ?? 'Eliminar'}

@@ -22,6 +22,7 @@ export const config = {
     '/timer/:path*',
     '/agenda/:path*',
     '/categories/:path*',
+    '/configuracion/:path*',
     '/profile/:path*',
     '/login',
     '/register',

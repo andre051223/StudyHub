@@ -73,7 +73,7 @@ export function InstallPrompt() {
       <div className="flex items-start gap-3">
         <span
           aria-hidden
-          className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-lg bg-[#67b31f1a] text-[var(--color-primary)]"
+          className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-lg bg-[var(--color-primary-soft)] text-[var(--color-primary)]"
         >
           <Download size={17} />
         </span>
@@ -87,7 +87,7 @@ export function InstallPrompt() {
           <div className="mt-3 flex gap-2">
             <button
               onClick={install}
-              className="rounded-lg bg-[var(--color-primary)] px-3 py-1.5 text-sm font-medium text-white transition-colors hover:bg-[var(--color-primary-dark)]"
+              className="rounded-lg bg-[var(--color-primary)] px-3 py-1.5 text-sm font-semibold text-[var(--color-on-primary)] font-display transition-colors hover:bg-[var(--color-primary-dark)]"
             >
               Instalar
             </button>

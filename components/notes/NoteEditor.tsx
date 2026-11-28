@@ -437,7 +437,7 @@ export function NoteEditor({ note, notebook, section, siblings, moveTargets, use
         // navegador y cortaba la parte de abajo.
         focusMode
           ? 'fixed inset-0 z-[45] flex flex-col h-dvh bg-[var(--color-surface)]'
-          : 'flex flex-col h-[calc(100dvh-68px)] bg-[var(--color-surface)]'
+          : 'flex flex-col min-w-0 h-[calc(100dvh-var(--app-topbar-h))] bg-[var(--color-surface)]'
       }
     >
       {/* Top bar */}
@@ -576,7 +576,7 @@ export function NoteEditor({ note, notebook, section, siblings, moveTargets, use
         {tags.map((tag) => (
           <span
             key={tag}
-            className="inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-full bg-[#67b31f1a] text-[var(--color-primary)]"
+            className="inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-full bg-[var(--color-primary-soft)] text-[var(--color-primary)]"
           >
             #{tag}
             <button onClick={() => removeTag(tag)} className="hover:text-red-500 transition-colors">

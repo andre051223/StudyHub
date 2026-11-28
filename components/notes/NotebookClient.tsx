@@ -244,7 +244,7 @@ export function NotebookClient({ notebook: initialNotebook, initialSections, ini
           type="button"
           onClick={() => setPickingPaper(true)}
           disabled={!activeSection}
-          className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium bg-[var(--color-primary)] text-white rounded-lg hover:bg-[var(--color-primary-dark)] disabled:opacity-60 transition-colors"
+          className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold bg-[var(--color-primary)] text-[var(--color-on-primary)] font-display rounded-lg hover:bg-[var(--color-primary-dark)] disabled:opacity-60 transition-colors"
         >
           <FilePlus size={16} />
           Nueva página
@@ -371,7 +371,7 @@ export function NotebookClient({ notebook: initialNotebook, initialSections, ini
               </div>
               <Link
                 href={`/notes/${selectedPage.id}`}
-                className="shrink-0 px-4 py-2 text-sm font-medium bg-[var(--color-primary)] text-white rounded-lg hover:bg-[var(--color-primary-dark)] transition-colors"
+                className="shrink-0 px-4 py-2 text-sm font-semibold bg-[var(--color-primary)] text-[var(--color-on-primary)] font-display rounded-lg hover:bg-[var(--color-primary-dark)] transition-colors"
               >
                 Abrir página
               </Link>

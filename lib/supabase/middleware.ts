@@ -39,6 +39,7 @@ export async function updateSession(request: NextRequest) {
     pathname.startsWith('/timer') ||
     pathname.startsWith('/agenda') ||
     pathname.startsWith('/categories') ||
+    pathname.startsWith('/configuracion') ||
     pathname.startsWith('/profile');
 
   if (!user && isProtectedRoute) {
