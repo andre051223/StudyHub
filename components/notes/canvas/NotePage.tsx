@@ -7,7 +7,7 @@ import { createShape, SHAPE_LABELS } from '@/lib/canvas/objects';
 import { eraseObjects, lineFromEndpoints as lineBox, objectBounds, objectInLasso, scaleObject, translateObject } from '@/lib/canvas/transform';
 import { recognizeShape, type RecognizedShape } from '@/lib/ink/recognize';
 import { ObjectLayer } from './objects/ObjectLayer';
-import { PAGE_WIDTH, clampPressure, flattenTriples, type Triple } from '@/lib/ink/points';
+import { TEXT_COLUMN_WIDTH, clampPressure, flattenTriples, type Triple } from '@/lib/ink/points';
 import { isEmptyBox, snapLine, straightPoints, strokeBounds, strokeInLasso, transformStroke, unionBoxes, type Box } from '@/lib/ink/geometry';
 import { eraseArea, eraseWholeStrokes } from '@/lib/ink/eraser';
 import { finalizeStroke } from '@/lib/ink/simplify';
@@ -15,8 +15,10 @@ import { isInkTool, type DrawTool } from '@/lib/ink/tools';
 import { pageTouchAction, routePointer, type InputMode } from '@/lib/ink/input';
 import { clamp, momentumStep, PAN_SLOP_PX, pushSample, releaseVelocity, type PanSample, type Velocity } from '@/lib/ink/pan';
 import { newInkId } from '@/lib/ink/ids';
+import type { ReachBox } from '@/lib/ink/page';
 import { MARGIN_X, PAPER_PALETTE, paperBackground } from '../paper';
-import { canvasResolution, drawStroke, paintLayer, prepareCanvas, type PaintedLayer } from './render';
+import { drawStroke, paintLayer, placeCanvas, prepareWindow, wantedResolution, type PaintedLayer } from './render';
+import { nextWindow, type RenderWindow } from '@/lib/ink/viewport';
 import type { CanvasDoc } from './useCanvasPersistence';
 import type { InkSettings } from './useInkSettings';
 
@@ -30,8 +32,18 @@ interface Props {
   onPenDetected: () => void;
   doc: CanvasDoc;
   commit: (doc: CanvasDoc) => void;
+  /** Ancho lógico de la hoja (960–4800). El texto ocupa siempre la columna de TEXT_COLUMN_WIDTH. */
+  pageWidth: number;
   pageHeight: number;
-  growPageTo: (height: number) => void;
+  /** La hoja crece (a la derecha y hacia abajo) para lo que llega hasta `bounds`. */
+  growPage: (bounds: ReachBox | null) => void;
+  /** Alto de la capa de texto: la hoja crece hacia abajo con él. */
+  onTextHeight: (height: number) => void;
+  /**
+   * Ancho del contenedor desplazable (px de pantalla). Con él se fija el borde
+   * izquierdo de la hoja: al crecer a la derecha, lo escrito no se mueve.
+   */
+  viewportWidth: number;
   paperType: PaperType;
   paperSpacing: number;
   selection: Set<string>;
@@ -81,9 +93,8 @@ const HOLD_TOLERANCE = 3;
  */
 const PALM_WINDOW_MS = 400;
 
-/** Margen que se deja bajo lo último escrito o dibujado antes de crecer. */
-const GROW_MARGIN = 240;
-const GROW_STEP = 480;
+/** Relleno horizontal del envoltorio de la hoja (px-2), en px de pantalla. */
+const OUTER_PADDING_X = 8;
 /** Alto mínimo de la franja del título, en unidades lógicas. */
 const TITLE_MIN_HEIGHT = 120;
 
@@ -150,8 +161,9 @@ interface ShapeOffer {
 }
 
 /**
- * Una página de cuaderno: un lienzo de ancho lógico fijo (PAGE_WIDTH) que se
- * escala con CSS para caber en pantalla. Texto, tinta y objetos comparten esas
+ * Una página de cuaderno: un lienzo lógico de `pageWidth` × `pageHeight`
+ * (crece a la derecha y hacia abajo, ver lib/ink/page.ts) que se escala con
+ * CSS. El texto con teclado ocupa siempre la columna de TEXT_COLUMN_WIDTH. Texto, tinta y objetos comparten esas
  * coordenadas, así la tinta sigue alineada con el texto aunque cambie el
  * tamaño de la ventana.
  *
@@ -168,8 +180,11 @@ export function NotePage({
   onPenDetected,
   doc,
   commit: commitProp,
+  pageWidth,
   pageHeight,
-  growPageTo,
+  growPage,
+  onTextHeight,
+  viewportWidth,
   paperType,
   paperSpacing,
   selection,
@@ -223,11 +238,11 @@ export function NotePage({
 
   // Lo que leen los manejadores de eventos: siempre el valor actual, nunca el
   // de un closure congelado.
-  const latest = useRef({ doc, settings, inputMode, pageHeight, selection });
+  const latest = useRef({ doc, settings, inputMode, pageWidth, pageHeight, renderScale, selection });
   /** `finishInteraction` actual, para las escuchas de ventana. */
   const finishRef = useRef<(cancelled: boolean) => void>(() => {});
   useEffect(() => {
-    latest.current = { doc, settings, inputMode, pageHeight, selection };
+    latest.current = { doc, settings, inputMode, pageWidth, pageHeight, renderScale, selection };
     scaleRef.current = scale;
     finishRef.current = finishInteraction;
   });
@@ -326,22 +341,22 @@ export function NotePage({
       visibleCenter() {
         const scroller = outerRef.current?.closest('[data-ink-scroll]') as HTMLElement | null;
         const page = pageRef.current;
-        if (!scroller || !page) return { x: PAGE_WIDTH / 2, y: 300 };
+        if (!scroller || !page) return { x: TEXT_COLUMN_WIDTH / 2, y: 300 };
         const s = scroller.getBoundingClientRect();
         const p = page.getBoundingClientRect();
         const cx = (Math.max(s.left, p.left) + Math.min(s.right, p.right)) / 2;
         const cy = (Math.max(s.top, p.top) + Math.min(s.bottom, p.bottom)) / 2;
         return {
-          x: Math.min(PAGE_WIDTH - 40, Math.max(40, (cx - p.left) / scaleRef.current)),
+          x: Math.min(latest.current.pageWidth - 40, Math.max(40, (cx - p.left) / scaleRef.current)),
           y: Math.max(40, (cy - p.top) / scaleRef.current),
         };
       },
       pointAt(clientX: number, clientY: number) {
         const page = pageRef.current;
-        if (!page) return { x: PAGE_WIDTH / 2, y: 300 };
+        if (!page) return { x: TEXT_COLUMN_WIDTH / 2, y: 300 };
         const p = page.getBoundingClientRect();
         return {
-          x: Math.min(PAGE_WIDTH - 40, Math.max(40, (clientX - p.left) / scaleRef.current)),
+          x: Math.min(latest.current.pageWidth - 40, Math.max(40, (clientX - p.left) / scaleRef.current)),
           y: Math.max(40, (clientY - p.top) / scaleRef.current),
         };
       },
@@ -363,36 +378,70 @@ export function NotePage({
     []
   );
 
-  // ── La página crece con el texto ────────────────────────────
+  // ── La página crece con el texto (solo hacia abajo) ─────────
   useEffect(() => {
     const el = textRef.current;
     if (!el) return;
-    const ro = new ResizeObserver(() => {
-      const needed = el.offsetHeight + GROW_MARGIN;
-      if (needed > latest.current.pageHeight) growPageTo(needed + GROW_STEP / 2);
-    });
+    const ro = new ResizeObserver(() => onTextHeight(el.offsetHeight));
     ro.observe(el);
     return () => ro.disconnect();
-  }, [growPageTo]);
+  }, [onTextHeight]);
 
   // ── Capas estáticas ─────────────────────────────────────────
   // Se repinta solo la zona de los trazos que cambiaron (`paintLayer`). Al
   // borrar, la lista de trazos cambia en cada movimiento del lápiz: antes eso
   // era un render de React y un repintado completo de las dos capas por
   // evento, y en tablet el borrador se quedaba muy por detrás del lápiz.
-  const resolution = canvasResolution(PAGE_WIDTH, pageHeight, renderScale);
-  const resolutionRef = useRef(resolution);
+  //
+  // Las tres capas (resaltador, tinta y trazo en curso) cubren la misma
+  // **ventana** de la hoja (lib/ink/viewport.ts): la hoja entera si cabe en
+  // ~16 Mpx con la nitidez de la pantalla; si no (hoja ampliada, página muy
+  // larga), lo visible más un margen, que se recoloca al desplazar o hacer
+  // zoom. Así la tinta se ve igual de nítida en una hoja de 960 × 1358 que en
+  // una de 4800 × 6790. La ventana se coloca sin React (estilos del <canvas>)
+  // para no rerenderizar la página al desplazar.
   const inkLayer = useRef<PaintedLayer | null>(null);
   const highlightLayer = useRef<PaintedLayer | null>(null);
   const staticFrame = useRef<number | null>(null);
+  const windowRef = useRef<RenderWindow | null>(null);
 
-  const paintStatic = useCallback((all: InkStroke[], height: number, res: number) => {
+  /** Zona de la hoja que se ve en el contenedor desplazable, en unidades lógicas. */
+  const visibleArea = useCallback((): Box | null => {
+    const scroller = outerRef.current?.closest<HTMLElement>('[data-ink-scroll]');
+    const page = pageRef.current;
+    if (!scroller || !page) return null;
+    const s = scroller.getBoundingClientRect();
+    const p = page.getBoundingClientRect();
+    const k = scaleRef.current;
+    return { minX: (s.left - p.left) / k, minY: (s.top - p.top) / k, maxX: (s.right - p.left) / k, maxY: (s.bottom - p.top) / k };
+  }, []);
+
+  /**
+   * Recoloca la ventana si hace falta (`nextWindow`). Devuelve si cambió: las
+   * capas estáticas se repintan enteras y el trazo en curso se limpia.
+   */
+  const updateWindow = useCallback((): boolean => {
+    const { pageWidth: w, pageHeight: h, renderScale: rs } = latest.current;
+    const visible = visibleArea() ?? { minX: 0, minY: 0, maxX: w, maxY: h };
+    const next = nextWindow(windowRef.current, visible, { width: w, height: h }, wantedResolution(rs));
+    if (!next) return false;
+    windowRef.current = next;
+    for (const c of [highlightCanvas.current, inkCanvas.current, liveCanvas.current]) if (c) placeCanvas(c, next);
+    // El lienzo del trazo en curso pinta en otro sitio: lo de antes no vale.
+    if (liveCanvas.current) prepareWindow(liveCanvas.current, next);
+    liveDirty.current = null;
+    return true;
+  }, [visibleArea]);
+
+  const paintStatic = useCallback((all: InkStroke[]) => {
+    const win = windowRef.current;
+    if (!win) return;
     const ink: InkStroke[] = [];
     const hl: InkStroke[] = [];
     for (const s of all) (s.tool === 'highlighter' ? hl : ink).push(s);
-    if (inkCanvas.current) inkLayer.current = paintLayer(inkCanvas.current, inkLayer.current, ink, PAGE_WIDTH, height, res);
+    if (inkCanvas.current) inkLayer.current = paintLayer(inkCanvas.current, inkLayer.current, ink, win);
     if (highlightCanvas.current) {
-      highlightLayer.current = paintLayer(highlightCanvas.current, highlightLayer.current, hl, PAGE_WIDTH, height, res);
+      highlightLayer.current = paintLayer(highlightCanvas.current, highlightLayer.current, hl, win);
     }
   }, []);
 
@@ -408,15 +457,17 @@ export function NotePage({
     if (staticFrame.current !== null) return;
     staticFrame.current = requestAnimationFrame(() => {
       staticFrame.current = null;
-      paintStatic(shownStrokes(), latest.current.pageHeight, resolutionRef.current);
+      paintStatic(shownStrokes());
     });
   }, [paintStatic, shownStrokes]);
 
+  // Trazos, tamaño de la hoja o zoom (también en vivo durante el pellizco:
+  // la ventana sigue a lo visible, la resolución solo cambia al soltar).
   useEffect(() => {
-    resolutionRef.current = resolution;
+    updateWindow();
     const act = interaction.current;
-    paintStatic(act?.kind === 'erase' ? act.working : strokes, pageHeight, resolution);
-  }, [strokes, pageHeight, resolution, paintStatic]);
+    paintStatic(act?.kind === 'erase' ? act.working : strokes);
+  }, [strokes, pageWidth, pageHeight, renderScale, scale, updateWindow, paintStatic]);
 
   useEffect(
     () => () => {
@@ -433,13 +484,11 @@ export function NotePage({
     // Solo se limpia lo que se pintó en el fotograma anterior: limpiar entero
     // un lienzo de hasta 16 Mpx en cada movimiento del lápiz (también al
     // pasarlo por encima sin tocar) cargaba el hilo principal sin necesidad.
-    const ctx = prepareCanvas(
-      canvas,
-      PAGE_WIDTH,
-      latest.current.pageHeight,
-      canvasResolution(PAGE_WIDTH, latest.current.pageHeight, scaleRef.current),
-      false
-    );
+    // Misma ventana y resolución que las capas estáticas: el trazo en curso
+    // se ve igual de nítido que el terminado.
+    const win = windowRef.current;
+    if (!win) return;
+    const ctx = prepareWindow(canvas, win, false);
     if (!ctx) return;
     const prev = liveDirty.current;
     if (prev) ctx.clearRect(prev.minX, prev.minY, prev.maxX - prev.minX, prev.maxY - prev.minY);
@@ -514,6 +563,32 @@ export function NotePage({
   const requestLive = useCallback(() => {
     if (frame.current === null) frame.current = requestAnimationFrame(drawLive);
   }, [drawLive]);
+
+  // Al desplazar (dedo, inercia, rueda, barras) o cambiar el tamaño de la
+  // vista, la ventana se recoloca si lo visible se sale de ella. Una vez por
+  // fotograma; con una hoja que cabe entera no hace nada.
+  useEffect(() => {
+    const el = outerRef.current?.closest<HTMLElement>('[data-ink-scroll]');
+    if (!el) return;
+    let raf: number | null = null;
+    const check = () => {
+      if (raf !== null) return;
+      raf = requestAnimationFrame(() => {
+        raf = null;
+        if (!updateWindow()) return;
+        paintStatic(shownStrokes());
+        requestLive();
+      });
+    };
+    el.addEventListener('scroll', check, { passive: true });
+    const ro = new ResizeObserver(check);
+    ro.observe(el);
+    return () => {
+      el.removeEventListener('scroll', check);
+      ro.disconnect();
+      if (raf !== null) cancelAnimationFrame(raf);
+    };
+  }, [updateWindow, paintStatic, shownStrokes, requestLive]);
 
   useEffect(() => () => {
     if (frame.current !== null) cancelAnimationFrame(frame.current);
@@ -991,7 +1066,7 @@ export function NotePage({
     if (!act) return;
     interaction.current = null;
     activeInkPointer.current = null;
-    const { doc: d, settings: s, pageHeight: h } = latest.current;
+    const { doc: d, settings: s } = latest.current;
 
     if (holdTimer.current) clearTimeout(holdTimer.current);
 
@@ -1002,8 +1077,10 @@ export function NotePage({
           : flattenTriples(act.points);
       const stroke = finalizeStroke(currentStroke(act.tool, s, points));
       commit({ ...d, strokes: [...d.strokes, stroke] });
-      const bottom = strokeBounds(stroke).maxY;
-      if (bottom + GROW_MARGIN > h) growPageTo(bottom + GROW_STEP);
+      // La hoja crece al soltar, no durante el trazo: mientras se dibuja, la
+      // captura del puntero sigue registrando los puntos que pasan del borde
+      // y, al crecer, el trazo completo queda a la vista.
+      growPage(strokeBounds(stroke));
       // Lápiz quieto al final: ofrecer la forma limpia (no con el resaltador).
       if (!cancelled && act.held && s.shapeRecognition && act.tool !== 'highlighter' && !s.ruler) {
         const shape = recognizeShape(stroke.points);
@@ -1022,11 +1099,12 @@ export function NotePage({
       const moved = previewRef.current;
       commit({ strokes: moved.strokes, objects: moved.objects });
       const sel = latest.current.selection;
-      const bottom = unionBoxes([
-        ...moved.strokes.filter((st) => sel.has(st.id)).map(strokeBounds),
-        ...moved.objects.filter((o) => sel.has(o.id)).map(objectBounds),
-      ]).maxY;
-      if (bottom + GROW_MARGIN > h) growPageTo(bottom + GROW_STEP);
+      growPage(
+        unionBoxes([
+          ...moved.strokes.filter((st) => sel.has(st.id)).map(strokeBounds),
+          ...moved.objects.filter((o) => sel.has(o.id)).map(objectBounds),
+        ])
+      );
       setPreview(null);
     } else {
       setPreview(null);
@@ -1117,6 +1195,7 @@ export function NotePage({
     const copies = selectedStrokes().map((s) => transformStroke({ ...s, id: newInkId() }, { dx: 24, dy: 24 }));
     const objectCopies = selectedObjects().map((o) => translateObject({ ...o, id: newInkId() }, 24, 24));
     commit({ strokes: [...d.strokes, ...copies], objects: [...d.objects, ...objectCopies] });
+    growPage(unionBoxes([...copies.map(strokeBounds), ...objectCopies.map(objectBounds)]));
     onSelectionChange(new Set([...copies, ...objectCopies].map((s) => s.id)));
   }
 
@@ -1129,8 +1208,7 @@ export function NotePage({
 
   // ── Objetos en modo texto ───────────────────────────────────
   function growFor(o: CanvasObject) {
-    const bottom = objectBounds(o).maxY;
-    if (bottom + GROW_MARGIN > latest.current.pageHeight) growPageTo(bottom + GROW_STEP);
+    growPage(objectBounds(o));
   }
 
   function updateObject(next: CanvasObject) {
@@ -1183,23 +1261,31 @@ export function NotePage({
   const titleHeight = Math.ceil(TITLE_MIN_HEIGHT / Math.max(4, s)) * Math.max(4, s);
   const paperStyle = paperBackground(paperType, s, { color: settings.paperColor, margin: hasMargin });
 
+  // Borde izquierdo de la hoja: se centra como si midiera solo la columna del
+  // texto (lo que hacía `mx-auto` con la hoja de 960) y lo que crece desborda
+  // por la derecha. Depende solo del ancho de la vista y del zoom, nunca del
+  // ancho de la hoja: al crecer, lo escrito no salta hacia la izquierda.
+  const sheetLeft = Math.max(0, (viewportWidth - OUTER_PADDING_X * 2 - TEXT_COLUMN_WIDTH * scale) / 2);
+
   return (
-    // items-start + mx-auto en la hoja: si la hoja es más ancha que la vista
-    // (zoom, tablet, pantalla dividida) se desborda solo por la derecha y se
-    // puede desplazar en horizontal. Con items-center se salía por la
-    // izquierda, fuera del alcance del scroll.
+    // items-start + margen izquierdo calculado (sheetLeft): si la hoja es más
+    // ancha que la vista (zoom, hoja ampliada, tablet, pantalla dividida) se
+    // desborda solo por la derecha y se puede desplazar en horizontal. Con
+    // items-center se salía por la izquierda, fuera del alcance del scroll.
     // w-max min-w-full: el envoltorio mide lo que mide la hoja (y desborda el
-    // scroll al hacer zoom) o, si la hoja cabe, todo el ancho para centrarla.
+    // scroll) o, si la hoja cabe, todo el ancho.
     <div ref={outerRef} className="w-max min-w-full flex flex-col items-start py-4 sm:py-6 px-2">
       <div
         data-ink-sheet
-        className="relative mx-auto shadow-[0_2px_18px_rgba(0,0,0,0.12)] rounded-sm shrink-0"
-        style={{ width: PAGE_WIDTH * scale, height: (titleHeight + pageHeight) * scale }}
+        className="relative shadow-[0_2px_18px_rgba(0,0,0,0.12)] rounded-sm shrink-0"
+        style={{ marginLeft: sheetLeft, width: pageWidth * scale, height: (titleHeight + pageHeight) * scale }}
       >
         <div
           className="absolute left-0 top-0 origin-top-left overflow-hidden rounded-t-sm"
           style={{
-            width: PAGE_WIDTH,
+            // El papel del título cubre toda la hoja; su contenido sigue en la
+            // columna del texto (el relleno derecho absorbe lo ampliado).
+            width: pageWidth,
             height: titleHeight,
             transform: `scale(${scale})`,
             // Como en OneNote, los renglones empiezan debajo del título.
@@ -1207,7 +1293,7 @@ export function NotePage({
             color: palette.text,
             paddingTop: Math.max(16, s * 0.75),
             paddingLeft: hasMargin ? MARGIN_X + 24 : 64,
-            paddingRight: 64,
+            paddingRight: 64 + pageWidth - TEXT_COLUMN_WIDTH,
           }}
         >
           {titleBlock}
@@ -1217,7 +1303,7 @@ export function NotePage({
           className="note-page absolute left-0 origin-top-left overflow-hidden rounded-b-sm select-text"
           style={{
             top: titleHeight * scale,
-            width: PAGE_WIDTH,
+            width: pageWidth,
             height: pageHeight,
             transform: `scale(${scale})`,
             // Con el lápiz dibujando («Lápiz y teclado», «Solo dibujo»):
@@ -1237,15 +1323,17 @@ export function NotePage({
           onPointerLeave={handlePointerLeave}
           aria-label={mode === 'draw' ? 'Página en modo dibujo' : undefined}
         >
-          {/* Resaltador: debajo del texto, mezclado con el papel. */}
+          {/* Resaltador: debajo del texto, mezclado con el papel. Posición y
+              tamaño de los tres <canvas>: los de la ventana (placeCanvas). */}
           <canvas
             ref={highlightCanvas}
             className="absolute left-0 top-0 pointer-events-none"
-            style={{ width: PAGE_WIDTH, height: pageHeight, mixBlendMode: settings.paperColor === 'dark' ? 'screen' : 'multiply' }}
+            style={{ mixBlendMode: settings.paperColor === 'dark' ? 'screen' : 'multiply' }}
             aria-hidden
           />
-          {/* Texto (Tiptap). Crece en alto; la página crece con él. */}
-          <div ref={textRef} className="absolute left-0 top-0 w-full" style={textStyle}>
+          {/* Texto (Tiptap): siempre en la columna de 960, aunque la hoja sea
+              más ancha (así no se reacomoda). Crece en alto; la página crece con él. */}
+          <div ref={textRef} className="absolute left-0 top-0" style={{ ...textStyle, width: TEXT_COLUMN_WIDTH }}>
             {children}
           </div>
           {/* Objetos (formas y gráficas): encima del texto, debajo de la tinta. */}
@@ -1268,15 +1356,12 @@ export function NotePage({
           <canvas
             ref={inkCanvas}
             className="absolute left-0 top-0 pointer-events-none"
-            style={{ width: PAGE_WIDTH, height: pageHeight }}
             aria-hidden
           />
           <canvas
             ref={liveCanvas}
             className="absolute left-0 top-0 pointer-events-none"
             style={{
-              width: PAGE_WIDTH,
-              height: pageHeight,
               mixBlendMode: settings.tool === 'highlighter' ? (settings.paperColor === 'dark' ? 'screen' : 'multiply') : undefined,
             }}
             aria-hidden

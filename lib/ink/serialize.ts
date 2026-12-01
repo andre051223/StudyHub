@@ -1,5 +1,5 @@
 import type { CanvasObject, InkStroke, InkTool } from '../types';
-import { DEFAULT_PAGE_HEIGHT } from './points';
+import { DEFAULT_PAGE_HEIGHT, MAX_PAGE_WIDTH, MAX_STORED_PAGE_HEIGHT, MIN_PAGE_WIDTH } from './points';
 import { normalizeObjectList } from '../canvas/objects';
 
 /** A partir de aquí se sugiere dividir la página (Fase 4). */
@@ -50,5 +50,10 @@ export function normalizeObjects(raw: unknown): CanvasObject[] {
 }
 
 export function normalizePageHeight(raw: unknown): number {
-  return isFiniteNumber(raw) && raw >= 400 && raw <= 100000 ? Math.round(raw) : DEFAULT_PAGE_HEIGHT;
+  return isFiniteNumber(raw) && raw >= 400 && raw <= MAX_STORED_PAGE_HEIGHT ? Math.round(raw) : DEFAULT_PAGE_HEIGHT;
+}
+
+/** Ancho de la hoja (960–4800); sin valor válido, el de siempre (960). */
+export function normalizePageWidth(raw: unknown): number {
+  return isFiniteNumber(raw) && raw >= MIN_PAGE_WIDTH && raw <= MAX_PAGE_WIDTH ? Math.round(raw) : MIN_PAGE_WIDTH;
 }

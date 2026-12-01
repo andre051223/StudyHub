@@ -8,15 +8,18 @@ import { createClient } from '@/lib/supabase/client';
 import { updatePaperSchema } from '@/lib/api/schemas';
 import { createCartesian, createChart, createImage, objectsSearchText } from '@/lib/canvas/objects';
 import { imagesFromTransfer, measureImage, resolveImageSource, type ImageSource, type InsertImages } from './images';
-import { translateObject } from '@/lib/canvas/transform';
+import { objectBounds, translateObject } from '@/lib/canvas/transform';
+import { unionBoxes } from '@/lib/ink/geometry';
+import { canExpand, canTrim, contentBounds } from '@/lib/ink/page';
 import { newInkId } from '@/lib/ink/ids';
 import { cn } from '@/lib/utils';
 import { Divider } from '../editor/ribbon';
 import { NotePage, type NotePageHandle } from './NotePage';
 import { PenToolbar } from './PenToolbar';
 import { PaperMenu } from './PaperMenu';
+import { PageSizeMenu } from './PageSizeMenu';
 import { clampPageZoom, MAX_PAGE_ZOOM, MIN_PAGE_ZOOM, useInkSettings } from './useInkSettings';
-import { PAGE_WIDTH } from '@/lib/ink/points';
+import { TEXT_COLUMN_WIDTH } from '@/lib/ink/points';
 import { useCanvasPersistence, type CanvasDoc, type SaveStatus } from './useCanvasPersistence';
 import { InputModeSelector } from './InputModeSelector';
 import { nextInputMode, type InputMode } from '@/lib/ink/input';
@@ -62,7 +65,7 @@ const PINCH_DEAD_ZONE_PX = 40;
 const PAGE_GUTTER = 24;
 
 function fitScale(available: number): number {
-  const fit = available / PAGE_WIDTH;
+  const fit = available / TEXT_COLUMN_WIDTH;
   const floor = available >= TABLET_WIDTH ? MIN_TABLET_FIT : 0.3;
   return Math.min(1, Math.max(floor, fit));
 }
@@ -184,10 +187,15 @@ export default function InkWorkspace({
   // ── Zoom y ajuste al ancho ──────────────────────────────────
   const scrollRef = useRef<HTMLDivElement>(null);
   const [fit, setFit] = useState(1);
+  /** Ancho de la vista: NotePage fija con él el borde izquierdo de la hoja. */
+  const [viewportWidth, setViewportWidth] = useState(0);
   useLayoutEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
-    const measure = () => setFit(fitScale(el.clientWidth - PAGE_GUTTER));
+    const measure = () => {
+      setFit(fitScale(el.clientWidth - PAGE_GUTTER));
+      setViewportWidth(el.clientWidth);
+    };
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(el);
@@ -407,9 +415,13 @@ export default function InkWorkspace({
   const activeSelection = settings.tool === 'lasso' ? selection : NO_SELECTION;
 
   // ── Operaciones sobre objetos ───────────────────────────────
+  const { growPage } = ink;
   const updateObject = useCallback(
-    (next: CanvasObject) => commit({ ...doc, objects: doc.objects.map((o) => (o.id === next.id ? next : o)) }),
-    [commit, doc]
+    (next: CanvasObject) => {
+      commit({ ...doc, objects: doc.objects.map((o) => (o.id === next.id ? next : o)) });
+      growPage(objectBounds(next));
+    },
+    [commit, doc, growPage]
   );
 
   const deleteObject = useCallback(
@@ -424,9 +436,10 @@ export default function InkWorkspace({
     (o: CanvasObject) => {
       const copy = translateObject({ ...o, id: newInkId() }, 24, 24);
       commit({ ...doc, objects: [...doc.objects, copy] });
+      growPage(objectBounds(copy));
       selectObject(copy.id);
     },
-    [commit, doc, selectObject]
+    [commit, doc, growPage, selectObject]
   );
 
   function arrangeObject(o: CanvasObject, where: 'front' | 'back') {
@@ -436,13 +449,13 @@ export default function InkWorkspace({
 
   function insertObject(o: CanvasObject, openEditor: boolean) {
     commit({ ...doc, objects: [...doc.objects, o] });
-    ink.growPageTo(o.y + o.height + 240);
+    growPage(objectBounds(o));
     selectObject(o.id);
     if (openEditor) setDataEditorId(o.id);
   }
 
   function center() {
-    return pageApi.current?.visibleCenter() ?? { x: 480, y: 300 };
+    return pageApi.current?.visibleCenter() ?? { x: TEXT_COLUMN_WIDTH / 2, y: 300 };
   }
 
   // ── Imágenes flotantes ──────────────────────────────────────
@@ -497,7 +510,7 @@ export default function InkWorkspace({
     if (created.length === 0) return false;
     const current = docRef.current;
     commit({ ...current, objects: [...current.objects, ...created] });
-    ink.growPageTo(Math.max(...created.map((o) => o.y + o.height)) + 240);
+    growPage(unionBoxes(created.map(objectBounds)));
     if (inputModeRef.current !== 'draw') {
       // Lo pegado queda seleccionado, listo para moverlo o redimensionarlo
       // (y Supr, las flechas o Ctrl+D actúan sobre la imagen, no sobre el texto).
@@ -695,6 +708,10 @@ export default function InkWorkspace({
     }
   }, [inputMode, inputModeManual, penHintShown, update]);
 
+  // «Recortar al contenido» solo se ofrece si cambiaría algo.
+  const content = useMemo(() => contentBounds(doc.strokes, doc.objects), [doc.strokes, doc.objects]);
+  const trimmable = canTrim(ink.pageSize, content, ink.textHeight);
+
   const docked = settings.ribbonDock;
   const drawTab = { id: DRAW_TAB, label: 'Dibujar', icon: <PenLine size={15} />, contextual: false };
   const [first, ...rest] = allTextTabs;
@@ -770,6 +787,12 @@ export default function InkWorkspace({
           ))}
         </div>
         <div className="flex items-center gap-1 shrink-0">
+          <PageSizeMenu
+            size={ink.pageSize}
+            canExpandRight={canExpand(ink.pageSize, 'right')}
+            canExpandDown={canExpand(ink.pageSize, 'down')}
+            onExpand={ink.expand}
+          />
           <PaperMenu
             paperType={paperType}
             paperSpacing={paperSpacing}
@@ -778,6 +801,9 @@ export default function InkWorkspace({
             onChangePaper={changePaper}
             onChangeColor={(c) => update({ paperColor: c })}
             onChangeMargin={(m) => update({ paperMargin: m })}
+            pageSize={ink.pageSize}
+            canTrim={trimmable}
+            onTrim={ink.trim}
           />
           <button
             type="button"
@@ -830,8 +856,11 @@ export default function InkWorkspace({
           onPenDetected={onPenDetected}
           doc={doc}
           commit={commit}
-          pageHeight={ink.pageHeight}
-          growPageTo={ink.growPageTo}
+          pageWidth={ink.pageSize.width}
+          pageHeight={ink.pageSize.height}
+          growPage={growPage}
+          onTextHeight={ink.setTextHeight}
+          viewportWidth={viewportWidth}
           paperType={paperType}
           paperSpacing={paperSpacing}
           selection={activeSelection}

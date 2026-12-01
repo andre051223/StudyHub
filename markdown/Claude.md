@@ -287,7 +287,9 @@ StudyHub/
 │   │   ├── editor/                   # Cinta de texto: extensions.ts, HomeToolbar, InsertToolbar
 │   │   │                             # (+ TableToolbar), ColorMenu, LinkMenu, ribbon.tsx
 │   │   └── canvas/                   # InkWorkspace (cinta + modos), NotePage (capas y punteros),
-│   │       │                         # PenToolbar, PaperMenu, useCanvasPersistence, useInkSettings
+│   │       │                         # PenToolbar, PaperMenu (+ «Recortar al contenido»),
+│   │       │                         # PageSizeMenu («Ampliar hoja»), render (ventanas de lienzo),
+│   │       │                         # PagePreview, useCanvasPersistence, useInkSettings
 │   │       └── objects/              # ObjectLayer, ObjectView, ObjectToolbar, ObjectEditors
 │   ├── tasks/                        # TasksClient, KanbanColumn, TaskCard, TaskModal
 │   ├── timer/                        # TimerProvider (motor global), TimerClient, TimerIndicator,
@@ -334,7 +336,10 @@ StudyHub/
 │   │                                 # simplify, eraser, calligraphy, recognize, history,
 │   │                                 # merge, serialize, tools, ids + ink.test.ts,
 │   │                                 # input (+ input.test.ts): modo de entrada y routePointer,
-│   │                                 # pan (+ pan.test.ts): desplazamiento con el dedo e inercia
+│   │                                 # pan (+ pan.test.ts): desplazamiento con el dedo e inercia,
+│   │                                 # page (+ page.test.ts): tamaño de la hoja (crecer, ampliar,
+│   │                                 # recortar, combinar entre pestañas),
+│   │                                 # viewport (+ viewport.test.ts): ventana de render de la tinta
 │   ├── canvas/                       # Objetos de la página: objects, transform, shapes
 │   │                                 # + canvas.test.ts
 │   ├── math/expression.ts + .test.ts # Analizador seguro de y = f(x)
@@ -361,7 +366,7 @@ StudyHub/
                                       # 004_stopwatch_mode · 005_data_integrity
                                       # 006_task_sessions · 007_global_search · 008_onboarding
                                       # 009_study_insights · 010_habits · 011_notebooks
-                                      # 012_profile_f1
+                                      # 012_profile_f1 · 013_note_canvas_width
 ```
 
 > Nota: **no hay `tailwind.config.ts`** (Tailwind v4 se configura vía `@theme` en
@@ -516,11 +521,52 @@ Igual que `lib/stats.ts`: funciones puras que reciben `now`, con `lib/habits.tes
 
 ### 5.8 Páginas: texto, tinta y objetos
 
-Una página (`/notes/[noteId]`) es un lienzo de **ancho lógico fijo** (`PAGE_WIDTH = 960`,
-`lib/ink/points.ts`) escalado con CSS. Texto, tinta y objetos comparten ese sistema de
-coordenadas, así la tinta no se descoloca al cambiar el tamaño de la ventana. Capas, de abajo
-arriba (`NotePage.tsx`): papel → resaltador → texto (Tiptap) → objetos (`ObjectLayer`) →
-tinta → trazo en curso → selección. La página crece sola (`page_height`).
+Una página (`/notes/[noteId]`) es un lienzo lógico de `page_width` × `page_height` escalado
+con CSS. Texto, tinta y objetos comparten ese sistema de coordenadas (origen en la esquina
+superior izquierda), así la tinta no se descoloca al cambiar el tamaño de la ventana. Capas, de
+abajo arriba (`NotePage.tsx`): papel → resaltador → texto (Tiptap) → objetos (`ObjectLayer`) →
+tinta → trazo en curso → selección.
+
+**Tamaño de la hoja (`lib/ink/page.ts`, constantes en `lib/ink/points.ts`).**
+- **Columna del texto:** `TEXT_COLUMN_WIDTH = 960`. El texto con teclado (Tiptap, con
+  `width` explícito, nunca `w-full`), el título y «Ajustar al ancho» (`fitScale`) usan siempre
+  la columna: el texto no se reacomoda aunque la hoja crezca. `PAGE_WIDTH` ya no existe.
+- **Hoja:** de `MIN_PAGE_WIDTH` (960) a `MAX_PAGE_WIDTH` (4800) de ancho y hasta
+  `MAX_PAGE_HEIGHT` (6790 = 5 × `DEFAULT_PAGE_HEIGHT`) de alto. Solo la tinta, las formas, las
+  gráficas y las imágenes usan el espacio a la derecha de la columna.
+- **Crece solo hacia la derecha y hacia abajo**, nunca a la izquierda ni arriba: las
+  coordenadas de lo escrito no se mueven. `growForBounds` al soltar un trazo (no durante: la
+  captura del puntero registra los puntos que pasan del borde), al mover, escalar o duplicar con
+  el lazo, al crear o editar objetos y al insertar gráficas, planos e imágenes. Margen
+  `GROW_MARGIN` (240), paso `GROW_STEP` (480).
+- **El texto con teclado** solo hace crecer el alto (`growForText`, vía `ResizeObserver`) y
+  **sin** el tope de 6790: la hoja recorta lo que se sale (`overflow: hidden`) y el texto
+  quedaría oculto. Las páginas que ya eran más altas que 6790 conservan su alto.
+- **«Ampliar hoja»** (`PageSizeMenu`, junto a «Papel», en todas las pestañas): +960 a la
+  derecha o +1358 hacia abajo (`expandPage`); cada acción se deshabilita al llegar al límite con
+  el motivo escrito. **«Recortar al contenido»** (menú de papel, `trimToContent`): reduce a lo
+  usado más `GROW_MARGIN`, sin bajar de 960 × 1358 y sin cortar tinta, objetos ni texto. La
+  hoja nunca se encoge sola. Ampliar y recortar no entran en la pila de deshacer.
+- **Borde izquierdo fijo:** la hoja no usa `mx-auto`; su `marginLeft` la centra como si midiera
+  solo la columna (depende del ancho de la vista y del zoom, nunca del ancho de la hoja), así
+  al crecer lo escrito no salta y lo nuevo desborda por la derecha. La vista no se desplaza sola.
+- **Combinación entre pestañas** (`mergePageSize`): a tres bandas por eje. Si aquí no cambió
+  el tamaño, gana el remoto (un recorte de la otra pestaña se respeta); si solo cambió aquí,
+  el local; si en las dos, el mayor. Después crece lo necesario para el contenido combinado y
+  el alto del texto. **No volver a `max(local, remoto)`:** deshacía los recortes.
+
+**Nitidez: ventanas de lienzo (`lib/ink/viewport.ts`, `render.ts`).** Un `<canvas>` no debe
+pasar de ~16 Mpx (Safari en iPad, muchos Android) y una hoja de 4800 × 6790 a densidad 2
+pediría 130 Mpx. Las tres capas (resaltador, tinta, trazo en curso) pintan la misma
+**ventana**: la hoja entera si cabe en `MAX_CANVAS_PIXELS` con escala × densidad (una hoja
+normal: no se repinta al desplazar), y si no, lo visible más `WINDOW_MARGIN` (¼ de la vista por
+lado). La resolución es siempre la pedida: si el presupuesto no alcanza se reduce el margen,
+no la nitidez. `nextWindow` decide si recolocarla (lo visible se salió, cambió la resolución
+o la hoja vuelve a caber entera); `NotePage` lo comprueba una vez por fotograma al desplazar,
+al cambiar el tamaño de la vista y durante el pellizco, y coloca los `<canvas>` sin React
+(`placeCanvas`). `paintLayer` conserva el repintado parcial dentro de la ventana y solo dibuja
+los trazos que la tocan. **No volver a lienzos del tamaño de la hoja con la resolución
+recortada** (`canvasResolution` queda solo para la vista previa del cuaderno).
 
 **Datos.** El texto vive en `notes.content` (Tiptap JSON). La tinta y los objetos viven
 aparte, en `note_canvas` (una fila por página), para que los listados y la búsqueda no
@@ -553,7 +599,9 @@ siempre y alertas acumuladas al volver de segundo plano):
 último cambio, leyendo por `ref`, con las mismas reglas de conexión, segundo plano y toasts.
 Control de versión optimista: `UPDATE … WHERE version = v`. Si otra pestaña guardó
 antes, se trae lo suyo y se **combina a tres bandas por id** (`lib/ink/merge.ts`), así no se
-pierde el trabajo de ninguna. Deshacer/rehacer con pila propia (`lib/ink/history.ts`, 100
+pierde el trabajo de ninguna; el tamaño de la hoja se combina con `mergePageSize`. Cambiar el
+tamaño (`growPage`, `setTextHeight`, `expand`, `trim`) marca la página como pendiente de
+guardar y viaja en el mismo `UPDATE` (`page_width`, `page_height`). Deshacer/rehacer con pila propia (`lib/ink/history.ts`, 100
 pasos), separada de la de Tiptap. Aviso a partir de 2 MB (`MAX_CANVAS_BYTES`). El indicador
 de la barra muestra el peor estado de los dos: `offline` > `unsaved` > `saving` > `saved`.
 
@@ -599,10 +647,12 @@ los antiguos `penOnly`/`autoSwitch` migran a `inputMode: 'auto'`.
 táctiles nativas en `[data-ink-scroll]` (no Pointer Events: fuera de la hoja, con `pan-x pan-y`,
 el navegador envía `pointercancel` en cuanto los dedos se mueven), zoom alrededor del punto medio de los
 dedos y la escala en un estado local (`liveScale`) que solo se confirma en `pageZoom` al
-soltar; la resolución de los `<canvas>` usa la escala confirmada (`renderScale`). **Regla de
-maquetación:** todo contenedor flex que contenga algo de ancho fijo (la hoja mide
-`PAGE_WIDTH * scale`) lleva `min-w-0` en toda la cadena, o el hijo flex crece con su contenido
-(`min-width: auto`) y el scroll horizontal nunca aparece.
+soltar; la resolución de los `<canvas>` usa la escala confirmada (`renderScale`) y la ventana
+de lienzo sigue a lo visible durante el pellizco. El anclaje del pellizco (`sheetOffset`,
+`applyAnchor`) lee la posición real de la hoja en el DOM, así que funciona con la hoja ampliada
+y su `marginLeft`. **Regla de maquetación:** todo contenedor flex que contenga algo de ancho
+fijo (la hoja mide `page_width * scale`) lleva `min-w-0` en toda la cadena, o el hijo flex
+crece con su contenido (`min-width: auto`) y el scroll horizontal nunca aparece.
 
 **Texto (`components/notes/editor/`).** `buildEditorExtensions()` reúne las extensiones.
 Tres son propias: `Indent` (Tab / Mayús+Tab fuera de listas y tablas, `data-indent`),
@@ -714,7 +764,8 @@ cuaderno padre sea del usuario.
 | user_id | uuid | |
 | strokes | jsonb | array de `InkStroke`, CHECK `jsonb_typeof = 'array'` |
 | objects | jsonb | array de `CanvasObject` (formas, gráficas, planos), ídem |
-| page_height | integer | alto lógico, CHECK 400–100000 |
+| page_height | integer | alto lógico, CHECK 400–100000. La interfaz no lo hace crecer con tinta, objetos ni el botón por encima de 6790 (`MAX_PAGE_HEIGHT`); el texto con teclado sí puede, y las páginas que ya eran más altas lo conservan |
+| page_width | integer | ancho lógico de la hoja, default 960, CHECK 960–4800 · *migración 013*. La columna del texto mide siempre 960 (§5.8) |
 | version | integer | sube en cada guardado; control de escrituras concurrentes (§5.8) |
 | updated_at | timestamptz | vía trigger |
 
@@ -883,7 +934,11 @@ no duplicarlo entre pestañas). Un descanso en marcha no se guarda.
   - Contextuales: **Tabla** (con el cursor en una tabla) y **Forma / Gráfica / Plano** (con un
     objeto seleccionado: estilo, texto, girar, orden, duplicar, eliminar, editar datos).
   - La cinta se fija arriba o abajo; en pantallas táctiles los botones miden 44 × 44 px.
-- Menú de papel: tipo, separación, color del papel (blanco, crema, gris oscuro) y margen rojo.
+- Menú de papel: tipo, separación, color del papel (blanco, crema, gris oscuro), margen rojo y
+  tamaño de la hoja con «Recortar al contenido».
+- **Hoja expandible:** crece sola a la derecha y hacia abajo al escribir cerca del borde, y con
+  «Ampliar hoja» (+1 hoja a la derecha o hacia abajo), hasta 5 hojas por eje (§5.8). Renglones,
+  cuadrícula y puntos continúan en la zona nueva; la línea de margen sigue a la izquierda.
 - Autoguardado del texto (1 s) y de la tinta (1,5 s) con un indicador común Guardado /
   Guardando / Sin guardar / Sin conexión. Selector de modo de entrada «Lápiz y teclado» /
   «Solo dibujo» / «Solo texto» junto al indicador (Alt+M). Eliminar página con confirmación.
@@ -1042,6 +1097,13 @@ no duplicarlo entre pestañas). Un descanso en marcha no se guarda.
 - **Interlineado de letras grandes** usa `round()` de CSS para ocupar renglones enteros; en
   navegadores sin `round()` (anteriores a 2024) cae a `line-height: normal`.
 - **Página por encima de 2 MB** de tinta: funciona, pero se sugiere dividirla.
+- **Hoja de 5 × 5 como máximo** (4800 × 6790): a partir de ahí la parte de un trazo que sale
+  del borde se guarda pero no se ve (no se recorta ningún dato). El texto con teclado sigue en
+  su columna de 960 y no usa el ancho ampliado.
+- **Contenido antiguo fuera de los 960:** un trazo que antes salió por el borde derecho sigue
+  guardado y oculto; la página se abre con 960 y se ve con «Ampliar a la derecha».
+- **Pellizco rápido hacia afuera** en una hoja grande: puede asomar un borde sin pintar durante
+  un fotograma, hasta que la ventana de lienzo se recoloca.
 
 ---
 
@@ -1130,7 +1192,13 @@ SUPABASE_SERVICE_ROLE_KEY=your-service-role-key-here   # solo scripts admin, nun
 - **Objeto nuevo en las páginas:** añadir su variante a `CanvasObject` (`lib/types.ts`), su
   validación en `normalizeObject` y su texto en `objectsSearchText` (`lib/canvas/objects.ts`),
   su vista en `ObjectView.tsx` y, si se edita, su pestaña en `ObjectToolbar.tsx`. No hace falta
-  migración: `note_canvas.objects` es jsonb.
+  migración: `note_canvas.objects` es jsonb. Al crearlo o moverlo, la hoja crece con
+  `growPage(objectBounds(o))`.
+- **Coordenadas de la página:** la columna del texto es `TEXT_COLUMN_WIDTH`; la hoja mide
+  `page_width` × `page_height`. Nada que dependa del ancho de la hoja usa una constante fija:
+  los límites al insertar (`visibleCenter`, `pointAt`) leen el ancho actual. El tamaño solo
+  cambia con las funciones de `lib/ink/page.ts` (crecer, ampliar, recortar, combinar), nunca a
+  mano, y una capa de tinta nueva pinta la ventana (`prepareWindow`, `placeCanvas`), no la hoja.
 - **Texto de la interfaz:** español con tildes (también en mayúsculas), ¿ ¡, mayúscula solo al
   inicio («Nuevo cuaderno»). El carácter real en el código, nunca entidades HTML.
 - **Estilos:** añadir tokens en `@theme` / `:root` / `html[data-theme="dark"]` de `globals.css`;

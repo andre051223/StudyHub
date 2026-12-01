@@ -129,7 +129,7 @@ export function createCartesian(center: { x: number; y: number }, withFunction =
   };
 }
 
-/** Lado mayor con el que entra una imagen nueva (unidades lógicas; la hoja mide 960). */
+/** Lado mayor con el que entra una imagen nueva (unidades lógicas; la columna del texto mide 960). */
 export const IMAGE_MAX_INSERT = 480;
 /** Hasta aquí se guarda una imagen incrustada (`data:`) cuando no se pudo subir. */
 export const MAX_IMAGE_DATA_URL = 1_500_000;

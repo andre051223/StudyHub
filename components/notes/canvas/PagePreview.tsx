@@ -3,8 +3,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CanvasObject, InkStroke, PaperType } from '@/lib/types';
 import { createClient } from '@/lib/supabase/client';
-import { normalizeObjects, normalizePageHeight, normalizeStrokes } from '@/lib/ink/serialize';
-import { PAGE_WIDTH } from '@/lib/ink/points';
+import { normalizeObjects, normalizePageHeight, normalizePageWidth, normalizeStrokes } from '@/lib/ink/serialize';
+import { MIN_PAGE_WIDTH, TEXT_COLUMN_WIDTH } from '@/lib/ink/points';
 import { MARGIN_X, PAPER_PALETTE, paperBackground } from '../paper';
 import { canvasResolution, drawStroke, prepareCanvas } from './render';
 import { ObjectView } from './objects/ObjectView';
@@ -19,6 +19,7 @@ interface Props {
 interface Ink {
   strokes: InkStroke[];
   objects: CanvasObject[];
+  pageWidth: number;
   pageHeight: number;
 }
 
@@ -29,7 +30,11 @@ interface Ink {
  */
 const cache = new Map<string, Ink | null>();
 
-/** Alto lógico máximo que se dibuja: la vista previa solo enseña el principio. */
+/**
+ * Alto lógico máximo que se dibuja en una hoja de 960: la vista previa solo
+ * enseña el principio. Una hoja más ancha se ve más pequeña y enseña más alto,
+ * en proporción.
+ */
 const MAX_PREVIEW_HEIGHT = 1800;
 
 /**
@@ -51,7 +56,7 @@ export default function PagePreview({ noteId, contentText, paperType, paperSpaci
     let cancelled = false;
     supabase
       .from('note_canvas')
-      .select('strokes, objects, page_height')
+      .select('strokes, objects, page_width, page_height')
       .eq('note_id', noteId)
       .maybeSingle()
       .then(({ data, error }) => {
@@ -63,6 +68,7 @@ export default function PagePreview({ noteId, contentText, paperType, paperSpaci
           ? {
               strokes: normalizeStrokes(data.strokes),
               objects: normalizeObjects(data.objects),
+              pageWidth: normalizePageWidth(data.page_width),
               pageHeight: normalizePageHeight(data.page_height),
             }
           : null;
@@ -74,32 +80,34 @@ export default function PagePreview({ noteId, contentText, paperType, paperSpaci
     };
   }, [noteId, supabase]);
 
-  // ── Escala: el ancho lógico encaja en el contenedor ─────────
+  // ── Escala: la hoja entera (también lo ampliado a la derecha) encaja en el contenedor ─
   const boxRef = useRef<HTMLDivElement>(null);
-  const [scale, setScale] = useState(0.5);
+  const width = ink?.pageWidth ?? MIN_PAGE_WIDTH;
+  const [boxWidth, setBoxWidth] = useState(480);
   useLayoutEffect(() => {
     const el = boxRef.current;
     if (!el) return;
-    const measure = () => setScale(Math.max(0.1, el.clientWidth / PAGE_WIDTH));
+    const measure = () => setBoxWidth(el.clientWidth);
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
+  const scale = Math.max(0.05, boxWidth / width);
 
-  const height = Math.min(ink?.pageHeight ?? MAX_PREVIEW_HEIGHT, MAX_PREVIEW_HEIGHT);
+  const height = Math.min(ink?.pageHeight ?? MAX_PREVIEW_HEIGHT, Math.round((MAX_PREVIEW_HEIGHT * width) / MIN_PAGE_WIDTH));
   const highlightRef = useRef<HTMLCanvasElement>(null);
   const inkRef = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
-    const resolution = canvasResolution(PAGE_WIDTH, height, scale);
-    const hl = highlightRef.current && prepareCanvas(highlightRef.current, PAGE_WIDTH, height, resolution);
-    const ctx = inkRef.current && prepareCanvas(inkRef.current, PAGE_WIDTH, height, resolution);
+    const resolution = canvasResolution(width, height, scale);
+    const hl = highlightRef.current && prepareCanvas(highlightRef.current, width, height, resolution);
+    const ctx = inkRef.current && prepareCanvas(inkRef.current, width, height, resolution);
     for (const s of ink?.strokes ?? []) {
       if (s.tool === 'highlighter') {
         if (hl) drawStroke(hl, s);
       } else if (ctx) drawStroke(ctx, s);
     }
-  }, [ink, height, scale]);
+  }, [ink, width, height, scale]);
 
   const s = paperSpacing;
   const palette = PAPER_PALETTE.white;
@@ -110,18 +118,20 @@ export default function PagePreview({ noteId, contentText, paperType, paperSpaci
       <div
         className="absolute left-0 top-0 origin-top-left pointer-events-none"
         style={{
-          width: PAGE_WIDTH,
+          width,
           height,
           transform: `scale(${scale})`,
           ...paperBackground(paperType, s, { margin: paperType === 'ruled' }),
         }}
         aria-hidden
       >
-        <canvas ref={highlightRef} className="absolute left-0 top-0" style={{ width: PAGE_WIDTH, height, mixBlendMode: 'multiply' }} />
+        <canvas ref={highlightRef} className="absolute left-0 top-0" style={{ width, height, mixBlendMode: 'multiply' }} />
         {contentText && (
           <div
-            className="absolute left-0 top-0 w-full whitespace-pre-line"
+            className="absolute left-0 top-0 whitespace-pre-line"
             style={{
+              // El texto con teclado vive en la columna de 960, como en la página.
+              width: TEXT_COLUMN_WIDTH,
               paddingTop: s * 2,
               paddingLeft: paperType === 'ruled' ? MARGIN_X + 24 : 64,
               paddingRight: 64,
@@ -149,7 +159,7 @@ export default function PagePreview({ noteId, contentText, paperType, paperSpaci
             <ObjectView object={o} paperText={palette.text} interactive={false} />
           </div>
         ))}
-        <canvas ref={inkRef} className="absolute left-0 top-0" style={{ width: PAGE_WIDTH, height }} />
+        <canvas ref={inkRef} className="absolute left-0 top-0" style={{ width, height }} />
       </div>
       {empty && <span className="absolute left-6 top-6 text-sm text-[#6c757d]">Página vacía.</span>}
       {loading && !contentText && (

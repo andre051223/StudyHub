@@ -4,6 +4,7 @@ import { toTriples } from '@/lib/ink/points';
 import { calligraphyOutline } from '@/lib/ink/calligraphy';
 import { freehandOptions } from '@/lib/ink/tools';
 import { boxesIntersect, strokeBounds, type Box } from '@/lib/ink/geometry';
+import { MAX_CANVAS_PIXELS, sameWindow, type RenderWindow } from '@/lib/ink/viewport';
 
 /**
  * Dibujo de trazos sobre <canvas>. Separado del componente para que la capa
@@ -106,14 +107,18 @@ export function drawStroke(ctx: CanvasRenderingContext2D, stroke: InkStroke, las
 /**
  * Prepara un canvas para dibujar en coordenadas lógicas: ajusta su resolución
  * interna a `resolution` píxeles por unidad lógica y limpia (salvo con
- * `clear = false`: quien llama limpia solo la zona que ensució).
+ * `clear = false`: quien llama limpia solo la zona que ensució). El lienzo
+ * cubre `width` × `height` unidades a partir de (`originX`, `originY`): se
+ * dibuja siempre en coordenadas de la hoja.
  */
 export function prepareCanvas(
   canvas: HTMLCanvasElement,
   width: number,
   height: number,
   resolution: number,
-  clear = true
+  clear = true,
+  originX = 0,
+  originY = 0
 ): CanvasRenderingContext2D | null {
   const w = Math.max(1, Math.round(width * resolution));
   const h = Math.max(1, Math.round(height * resolution));
@@ -123,8 +128,21 @@ export function prepareCanvas(
   if (!ctx) return null;
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   if (clear) ctx.clearRect(0, 0, w, h);
-  ctx.setTransform(resolution, 0, 0, resolution, 0, 0);
+  ctx.setTransform(resolution, 0, 0, resolution, -originX * resolution, -originY * resolution);
   return ctx;
+}
+
+/** Prepara un lienzo que pinta una ventana de la hoja (ver lib/ink/viewport.ts). */
+export function prepareWindow(canvas: HTMLCanvasElement, win: RenderWindow, clear = true): CanvasRenderingContext2D | null {
+  return prepareCanvas(canvas, win.width, win.height, win.resolution, clear, win.x, win.y);
+}
+
+/** Coloca el elemento <canvas> sobre la zona de la hoja que pinta (unidades lógicas). */
+export function placeCanvas(canvas: HTMLCanvasElement, win: RenderWindow) {
+  canvas.style.left = `${win.x}px`;
+  canvas.style.top = `${win.y}px`;
+  canvas.style.width = `${win.width}px`;
+  canvas.style.height = `${win.height}px`;
 }
 
 // ── Capas estáticas con repintado parcial ─────────────────────
@@ -132,9 +150,7 @@ export function prepareCanvas(
 /** Lo pintado en una capa estática, para repintar solo lo que cambió. */
 export interface PaintedLayer {
   strokes: InkStroke[];
-  width: number;
-  height: number;
-  resolution: number;
+  win: RenderWindow;
 }
 
 const paintBoundsCache = new WeakMap<InkStroke, Box>();
@@ -174,43 +190,39 @@ function changedArea(before: InkStroke[], after: InkStroke[]): Box | null {
   return maxX >= minX && maxY >= minY ? { minX, minY, maxX, maxY } : null;
 }
 
-/** Si la zona sucia pasa de esta fracción de la hoja, se repinta entera. */
+/** Si la zona sucia pasa de esta fracción de la ventana, se repinta entera. */
 const FULL_REPAINT_FRACTION = 0.5;
 
 /**
- * Pinta `strokes` en la capa. Si el lienzo es el mismo de la vez anterior,
- * solo se limpia y se repinta la zona de los trazos que entraron o salieron
- * (con todos los que la tocan, en su orden): borrar un trazo en una página
- * llena ya no obliga a limpiar un lienzo de hasta 16 Mpx y redibujar cada
- * trazo en cada movimiento del lápiz.
+ * Pinta `strokes` en la capa, que cubre la ventana `win` de la hoja (solo se
+ * dibujan los trazos que la tocan). Si el lienzo y la ventana son los de la
+ * vez anterior, solo se limpia y se repinta la zona de los trazos que
+ * entraron o salieron (con todos los que la tocan, en su orden): borrar un
+ * trazo en una página llena no obliga a limpiar el lienzo entero y redibujar
+ * cada trazo en cada movimiento del lápiz. Si la ventana cambió (desplazar
+ * fuera de ella, zoom confirmado, hoja que crece), se repinta entera.
  */
 export function paintLayer(
   canvas: HTMLCanvasElement,
   prev: PaintedLayer | null,
   strokes: InkStroke[],
-  width: number,
-  height: number,
-  resolution: number
+  win: RenderWindow
 ): PaintedLayer {
-  const next: PaintedLayer = { strokes, width, height, resolution };
-  const w = Math.max(1, Math.round(width * resolution));
-  const h = Math.max(1, Math.round(height * resolution));
-  const same =
-    prev !== null &&
-    prev.width === width &&
-    prev.height === height &&
-    prev.resolution === resolution &&
-    canvas.width === w &&
-    canvas.height === h;
+  const next: PaintedLayer = { strokes, win };
+  const res = win.resolution;
+  const w = Math.max(1, Math.round(win.width * res));
+  const h = Math.max(1, Math.round(win.height * res));
+  const same = prev !== null && sameWindow(prev.win, win) && canvas.width === w && canvas.height === h;
 
   if (same && prev.strokes === strokes) return next;
 
   const d = same ? changedArea(prev.strokes, strokes) : null;
   if (same && !d) return next;
 
-  if (!d || (d.maxX - d.minX) * (d.maxY - d.minY) > width * height * FULL_REPAINT_FRACTION) {
-    const ctx = prepareCanvas(canvas, width, height, resolution);
-    if (ctx) for (const s of strokes) drawStroke(ctx, s);
+  const winBox: Box = { minX: win.x, minY: win.y, maxX: win.x + win.width, maxY: win.y + win.height };
+  if (!d || (d.maxX - d.minX) * (d.maxY - d.minY) > win.width * win.height * FULL_REPAINT_FRACTION) {
+    const ctx = prepareWindow(canvas, win);
+    if (ctx) for (const s of strokes) if (boxesIntersect(paintBounds(s), winBox)) drawStroke(ctx, s);
     return next;
   }
 
@@ -218,12 +230,12 @@ export function paintLayer(
   if (!ctx) return next;
   // Rectángulo en píxeles enteros del lienzo: los bordes no quedan a medio
   // pixel (sin costuras) y lo que se limpia es exactamente lo que se repinta.
-  const x0 = Math.max(0, Math.floor(d.minX * resolution));
-  const y0 = Math.max(0, Math.floor(d.minY * resolution));
-  const x1 = Math.min(w, Math.ceil(d.maxX * resolution));
-  const y1 = Math.min(h, Math.ceil(d.maxY * resolution));
+  const x0 = Math.max(0, Math.floor((d.minX - win.x) * res));
+  const y0 = Math.max(0, Math.floor((d.minY - win.y) * res));
+  const x1 = Math.min(w, Math.ceil((d.maxX - win.x) * res));
+  const y1 = Math.min(h, Math.ceil((d.maxY - win.y) * res));
   if (x1 <= x0 || y1 <= y0) return next;
-  const region: Box = { minX: x0 / resolution, minY: y0 / resolution, maxX: x1 / resolution, maxY: y1 / resolution };
+  const region: Box = { minX: win.x + x0 / res, minY: win.y + y0 / res, maxX: win.x + x1 / res, maxY: win.y + y1 / res };
 
   ctx.save();
   ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -231,20 +243,26 @@ export function paintLayer(
   ctx.beginPath();
   ctx.rect(x0, y0, x1 - x0, y1 - y0);
   ctx.clip();
-  ctx.setTransform(resolution, 0, 0, resolution, 0, 0);
+  ctx.setTransform(res, 0, 0, res, -win.x * res, -win.y * res);
   for (const s of strokes) if (boxesIntersect(paintBounds(s), region)) drawStroke(ctx, s);
   ctx.restore();
   return next;
 }
 
+/** Píxeles del lienzo por unidad lógica que pide la pantalla a esta escala. */
+export function wantedResolution(scale: number): number {
+  const dpr = typeof window === 'undefined' ? 1 : window.devicePixelRatio || 1;
+  return scale * dpr;
+}
+
 /**
- * Resolución del canvas: escala visible × densidad de píxeles, con un techo
- * de ~16 millones de píxeles (límite práctico de Safari en iPad y de muchos
- * Android). Una página muy larga se ve algo menos nítida antes que en blanco.
+ * Resolución de un canvas que cubre una zona entera (vista previa del
+ * cuaderno): escala visible × densidad, con un techo de ~16 millones de
+ * píxeles (límite práctico de Safari en iPad y de muchos Android). La página
+ * usa ventanas (lib/ink/viewport.ts) y no pierde nitidez.
  */
 export function canvasResolution(width: number, height: number, scale: number): number {
-  const dpr = typeof window === 'undefined' ? 1 : window.devicePixelRatio || 1;
-  const wanted = scale * dpr;
-  const cap = Math.sqrt(16_000_000 / Math.max(1, width * height));
+  const wanted = wantedResolution(scale);
+  const cap = Math.sqrt(MAX_CANVAS_PIXELS / Math.max(1, width * height));
   return Math.max(0.25, Math.min(wanted, cap));
 }

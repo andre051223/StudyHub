@@ -1,13 +1,29 @@
 /**
  * Puntos de un trazo. Se guardan aplanados `[x, y, presión, x, y, presión, …]`
- * en coordenadas lógicas de la página (ancho fijo, ver PAGE_WIDTH) y
- * redondeados a 1 decimal para que el JSON pese menos.
+ * en coordenadas lógicas de la página (ver TEXT_COLUMN_WIDTH) y redondeados a
+ * 1 decimal para que el JSON pese menos.
  */
 
-/** Ancho lógico de toda página: texto, tinta y objetos comparten este sistema. */
-export const PAGE_WIDTH = 960;
-/** Alto inicial de una página (proporción A4 sobre PAGE_WIDTH). */
+/**
+ * Ancho lógico de la columna del texto con teclado (Tiptap), del título y de
+ * «Ajustar al ancho». Texto, tinta y objetos comparten este sistema de
+ * coordenadas, con el origen en la esquina superior izquierda de la hoja.
+ */
+export const TEXT_COLUMN_WIDTH = 960;
+/** Ancho mínimo de la hoja: la columna del texto. Las páginas nuevas nacen así. */
+export const MIN_PAGE_WIDTH = TEXT_COLUMN_WIDTH;
+/** Alto inicial de una página (proporción A4 sobre TEXT_COLUMN_WIDTH). */
 export const DEFAULT_PAGE_HEIGHT = 1358;
+/** Ancho máximo de la hoja: 5 hojas. Lo comprueba también el CHECK de la migración 013. */
+export const MAX_PAGE_WIDTH = 5 * MIN_PAGE_WIDTH;
+/**
+ * Alto máximo al que crece la hoja con la tinta, los objetos o el botón
+ * «Ampliar hoja»: 5 hojas. El texto con teclado puede pasarlo (si no,
+ * quedaría oculto) y las páginas que ya eran más altas lo conservan.
+ */
+export const MAX_PAGE_HEIGHT = 5 * DEFAULT_PAGE_HEIGHT;
+/** Alto máximo que admite la base (CHECK de `note_canvas.page_height`). */
+export const MAX_STORED_PAGE_HEIGHT = 100000;
 
 export type Triple = [x: number, y: number, pressure: number];
 

@@ -364,6 +364,8 @@ export interface NoteCanvas {
   strokes: InkStroke[];
   objects: CanvasObject[];
   page_height: number;
+  /** Ancho lógico de la hoja, 960–4800 (migración 013). La columna del texto mide siempre 960. */
+  page_width: number;
   /** Sube en cada guardado; detecta escrituras concurrentes entre pestañas. */
   version: number;
   updated_at: string;

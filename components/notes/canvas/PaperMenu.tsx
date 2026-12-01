@@ -1,10 +1,12 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { ChevronDown, StickyNote } from 'lucide-react';
+import { ChevronDown, Crop, StickyNote } from 'lucide-react';
 import type { PaperType } from '@/lib/types';
 import { cn } from '@/lib/utils';
+import type { PageSize } from '@/lib/ink/page';
 import { PaperSwatch } from '../PaperSwatch';
+import { formatSheetSize } from './PageSizeMenu';
 import { PAPER_COLORS, PAPER_COLOR_LABELS, PAPER_LABELS, PAPER_PALETTE, PAPER_TYPES, type PaperColor } from '../paper';
 
 interface Props {
@@ -15,10 +17,28 @@ interface Props {
   onChangePaper: (patch: { paper_type?: PaperType; paper_spacing?: number }) => void;
   onChangeColor: (color: PaperColor) => void;
   onChangeMargin: (margin: boolean) => void;
+  pageSize: PageSize;
+  /** Si recortar cambiaría algo (si no, la opción se deshabilita). */
+  canTrim: boolean;
+  onTrim: () => void;
 }
 
-/** Papel de la página: tipo, separación, color y margen. Se cambia en cualquier momento. */
-export function PaperMenu({ paperType, paperSpacing, paperColor, margin, onChangePaper, onChangeColor, onChangeMargin }: Props) {
+/**
+ * Papel de la página: tipo, separación, color, margen y tamaño de la hoja
+ * («Recortar al contenido»). Se cambia en cualquier momento.
+ */
+export function PaperMenu({
+  paperType,
+  paperSpacing,
+  paperColor,
+  margin,
+  onChangePaper,
+  onChangeColor,
+  onChangeMargin,
+  pageSize,
+  canTrim,
+  onTrim,
+}: Props) {
   const [open, setOpen] = useState(false);
   const [spacing, setSpacing] = useState(paperSpacing);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -122,6 +142,26 @@ export function PaperMenu({ paperType, paperSpacing, paperColor, margin, onChang
               Margen rojo
             </label>
           )}
+          <div>
+            <p className="text-eyebrow mb-2">Tamaño de la hoja</p>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-sm text-[var(--color-text)]">
+                <span className="tabular-nums">{formatSheetSize(pageSize)}</span> hojas
+              </span>
+              {/* No borra nada (tinta, objetos ni texto): sin confirmación. */}
+              <button
+                type="button"
+                onClick={onTrim}
+                disabled={!canTrim}
+                title={canTrim ? 'Ajusta la hoja a lo escrito y dibujado' : 'No hay espacio vacío que recortar'}
+                className="inline-flex items-center gap-1.5 h-9 pointer-coarse:h-11 px-3 rounded-lg text-sm border border-[var(--color-gray-border)] text-[var(--color-text)] hover:bg-[var(--color-gray-light)] disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-transparent"
+              >
+                <Crop size={15} /> Recortar al contenido
+              </button>
+            </div>
+            {!canTrim && <p className="text-meta mt-1">No hay espacio vacío que recortar.</p>}
+          </div>
+
           <p className="text-meta">El color del papel y el margen se recuerdan en este dispositivo.</p>
         </div>
       )}

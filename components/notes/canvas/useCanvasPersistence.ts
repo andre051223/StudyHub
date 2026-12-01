@@ -6,7 +6,18 @@ import type { CanvasObject, InkStroke, NoteCanvas } from '@/lib/types';
 import { createClient } from '@/lib/supabase/client';
 import { createHistory, pushHistory, redo as redoHistory, replacePresent, undo as undoHistory, type History } from '@/lib/ink/history';
 import { mergeById } from '@/lib/ink/merge';
-import { canvasBytes, MAX_CANVAS_BYTES, normalizeObjects, normalizePageHeight, normalizeStrokes } from '@/lib/ink/serialize';
+import { canvasBytes, MAX_CANVAS_BYTES, normalizeObjects, normalizePageHeight, normalizePageWidth, normalizeStrokes } from '@/lib/ink/serialize';
+import {
+  contentBounds,
+  expandPage,
+  growForBounds,
+  growForText,
+  mergePageSize,
+  trimToContent,
+  type PageAxis,
+  type PageSize,
+  type ReachBox,
+} from '@/lib/ink/page';
 import { retryDelay, type AutosaveStatus } from '@/lib/autosave';
 import { SLOW_SAVE_MS } from '@/hooks/useAutosave';
 
@@ -29,6 +40,10 @@ function isOnline() {
   return navigator.onLine !== false;
 }
 
+function sameSize(a: PageSize, b: PageSize) {
+  return a.width === b.width && a.height === b.height;
+}
+
 /**
  * Estado de la tinta y los objetos de una página, con deshacer/rehacer y
  * autoguardado en `note_canvas`.
@@ -40,6 +55,11 @@ function isOnline() {
  *   guardó antes, no se pisa: se trae lo suyo, se combina con lo de aquí
  *   (`mergeById`, a tres bandas) y se vuelve a guardar. Se avisa, y no se
  *   pierde el trabajo de ninguna de las dos.
+ * - **Tamaño de la hoja** (`page_width`, `page_height`): crece con la tinta,
+ *   los objetos y el texto (`lib/ink/page.ts`), se amplía con el botón y se
+ *   recorta al contenido. Cambiarlo marca la página como pendiente de guardar.
+ *   Al combinar con otra pestaña se usa `mergePageSize` (a tres bandas por
+ *   eje): un recorte hecho en la otra pestaña no se deshace aquí.
  * - **Conexión y segundo plano**, con las mismas reglas que `useAutosave`:
  *   sin conexión o con la petición fallida, estado `'offline'` y reintentos
  *   con `retryDelay` (y en cuanto llega `online`); en segundo plano se guarda
@@ -56,8 +76,14 @@ export function useCanvasPersistence(noteId: string, userId: string, initial: No
 
   const [history, setHistory] = useState<History<CanvasDoc>>(() => createHistory(initialDoc));
   const historyRef = useRef(history);
-  const [pageHeight, setPageHeightState] = useState(() => normalizePageHeight(initial?.page_height));
-  const pageHeightRef = useRef(pageHeight);
+  const [pageSize, setPageSizeState] = useState<PageSize>(() => ({
+    width: normalizePageWidth(initial?.page_width),
+    height: normalizePageHeight(initial?.page_height),
+  }));
+  const pageSizeRef = useRef(pageSize);
+  /** Alto de la capa de texto (Tiptap), que informa NotePage: el recorte y la combinación no lo cortan. */
+  const [textHeight, setTextHeightState] = useState(0);
+  const textHeightRef = useRef(0);
   const [status, setStatusState] = useState<SaveStatus>('saved');
   const statusRef = useRef<SaveStatus>('saved');
   const setStatus = useCallback((next: SaveStatus) => {
@@ -70,7 +96,8 @@ export function useCanvasPersistence(noteId: string, userId: string, initial: No
 
   /** Lo último que esta pestaña sabe que está guardado (base de la combinación). */
   const baseRef = useRef<CanvasDoc>(initialDoc);
-  const savedHeightRef = useRef(pageHeight);
+  /** Tamaño guardado que conoce esta pestaña (base de la combinación del tamaño). */
+  const savedSizeRef = useRef(pageSize);
   const versionRef = useRef(initial?.version ?? 0);
   const existsRef = useRef(initial !== null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -87,7 +114,7 @@ export function useCanvasPersistence(noteId: string, userId: string, initial: No
   }, []);
 
   const isDirty = useCallback(
-    () => historyRef.current.present !== baseRef.current || pageHeightRef.current !== savedHeightRef.current,
+    () => historyRef.current.present !== baseRef.current || !sameSize(pageSizeRef.current, savedSizeRef.current),
     []
   );
 
@@ -137,9 +164,15 @@ export function useCanvasPersistence(noteId: string, userId: string, initial: No
     };
 
     const doc = historyRef.current.present;
-    const height = pageHeightRef.current;
+    const size = pageSizeRef.current;
     const version = versionRef.current;
-    const row = { strokes: doc.strokes, objects: doc.objects, page_height: height, version: version + 1 };
+    const row = {
+      strokes: doc.strokes,
+      objects: doc.objects,
+      page_width: size.width,
+      page_height: size.height,
+      version: version + 1,
+    };
 
     let conflict = false;
     let failed = false;
@@ -169,12 +202,12 @@ export function useCanvasPersistence(noteId: string, userId: string, initial: No
     }
 
     if (conflict) {
-      let remote: { strokes: unknown; objects: unknown; page_height: unknown; version: number } | null = null;
+      let remote: { strokes: unknown; objects: unknown; page_width: unknown; page_height: unknown; version: number } | null = null;
       let fetchFailed = false;
       try {
         const res = await supabase
           .from('note_canvas')
-          .select('strokes, objects, page_height, version')
+          .select('strokes, objects, page_width, page_height, version')
           .eq('note_id', noteId)
           .maybeSingle();
         if (res.error) fetchFailed = true;
@@ -205,10 +238,20 @@ export function useCanvasPersistence(noteId: string, userId: string, initial: No
         baseRef.current = remoteDoc;
         versionRef.current = remote.version;
         existsRef.current = true;
-        const remoteHeight = normalizePageHeight(remote.page_height);
-        savedHeightRef.current = remoteHeight;
-        pageHeightRef.current = Math.max(pageHeightRef.current, remoteHeight);
-        setPageHeightState(pageHeightRef.current);
+        const remoteSize: PageSize = {
+          width: normalizePageWidth(remote.page_width),
+          height: normalizePageHeight(remote.page_height),
+        };
+        const mergedSize = mergePageSize(
+          savedSizeRef.current,
+          pageSizeRef.current,
+          remoteSize,
+          contentBounds(merged.strokes, merged.objects),
+          textHeightRef.current
+        );
+        savedSizeRef.current = remoteSize;
+        pageSizeRef.current = mergedSize;
+        setPageSizeState(mergedSize);
         applyHistory(replacePresent(historyRef.current, merged));
         toast.warning('Otra pestaña guardó esta página. Se combinaron sus cambios con los tuyos.', { id: 'ink-merge' });
       }
@@ -219,7 +262,7 @@ export function useCanvasPersistence(noteId: string, userId: string, initial: No
     versionRef.current = version + 1;
     existsRef.current = true;
     baseRef.current = doc;
-    savedHeightRef.current = height;
+    savedSizeRef.current = size;
     savingRef.current = false;
     attemptRef.current = 0;
     toast.dismiss(INK_ERROR_TOAST);
@@ -267,17 +310,44 @@ export function useCanvasPersistence(noteId: string, userId: string, initial: No
     schedule();
   }, [applyHistory, schedule]);
 
-  /** La página crece sola; nunca se encoge por debajo de lo ya usado. */
-  const growPageTo = useCallback(
-    (height: number) => {
-      const next = Math.min(100000, Math.ceil(height));
-      if (next <= pageHeightRef.current) return;
-      pageHeightRef.current = next;
-      setPageHeightState(next);
+  /** Aplica un tamaño nuevo de la hoja (las funciones de lib/ink/page.ts devuelven el mismo objeto si no cambia). */
+  const applySize = useCallback(
+    (next: PageSize) => {
+      if (sameSize(next, pageSizeRef.current)) return;
+      pageSizeRef.current = next;
+      setPageSizeState(next);
       schedule();
     },
     [schedule]
   );
+
+  /**
+   * La hoja crece sola (a la derecha y hacia abajo) para lo que llega hasta
+   * `bounds`: un trazo terminado, un objeto, una selección movida. Nunca encoge.
+   */
+  const growPage = useCallback(
+    (bounds: ReachBox | null) => applySize(growForBounds(pageSizeRef.current, bounds)),
+    [applySize]
+  );
+
+  /** Alto de la capa de texto: la hoja crece hacia abajo con él. */
+  const setTextHeight = useCallback(
+    (height: number) => {
+      textHeightRef.current = height;
+      setTextHeightState(height);
+      applySize(growForText(pageSizeRef.current, height));
+    },
+    [applySize]
+  );
+
+  /** Botón «Ampliar hoja»: una hoja más a la derecha o hacia abajo. */
+  const expand = useCallback((axis: PageAxis) => applySize(expandPage(pageSizeRef.current, axis).size), [applySize]);
+
+  /** «Recortar al contenido»: no borra nada (ni tinta, ni objetos, ni texto). */
+  const trim = useCallback(() => {
+    const d = historyRef.current.present;
+    applySize(trimToContent(pageSizeRef.current, contentBounds(d.strokes, d.objects), textHeightRef.current));
+  }, [applySize]);
 
   // Segundo plano, reconexión y salida de la página: guardar lo pendiente,
   // suspender los reintentos mientras no se ve y avisar si se cierra la
@@ -325,8 +395,12 @@ export function useCanvasPersistence(noteId: string, userId: string, initial: No
     commit,
     undo,
     redo,
-    pageHeight,
-    growPageTo,
+    pageSize,
+    textHeight,
+    growPage,
+    setTextHeight,
+    expand,
+    trim,
     status,
     tooLarge,
   };
