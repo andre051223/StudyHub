@@ -7,6 +7,7 @@ import {
   createSessionSchema,
   updateSessionSchema,
   updateGoalsSchema,
+  updatePomodoroSchema,
 } from '@/lib/api/schemas';
 import {
   requireUser,
@@ -16,15 +17,15 @@ import {
   actionError,
   type ActionResult,
 } from '@/lib/api/actions';
-import type { StudySession } from '@/lib/types';
+import type { StudySession, PomodoroSettings } from '@/lib/types';
 
 /**
  * Guardado de sesiones de estudio y metas.
  *
  * Pasa por Server Action porque `SessionModel.create` tiene reglas reales: el
- * rango 10–45 solo aplica a «Trabajo profundo» y no al cronómetro, el modo
- * Pomodoro (retirado) ya no admite sesiones nuevas y el tiempo transcurrido no
- * puede ser negativo. Editar una sesión antigua conserva su rango histórico
+ * rango 10–45 solo aplica a «Trabajo profundo», el bloque de Pomodoro va de 5
+ * a 90 min, el cronómetro no planea nada y el tiempo transcurrido no puede ser
+ * negativo. Editar una sesión antigua conserva su rango histórico
  * (ver `PLANNED_RANGE` en lib/models/SessionModel.ts).
  */
 
@@ -118,5 +119,44 @@ export async function updateGoalsAction(
     return actionOk(data);
   } catch (e) {
     return actionError(e, 'No se pudieron guardar las metas.');
+  }
+}
+
+/**
+ * Ajustes del ciclo Pomodoro (migración 009).
+ *
+ * Van aparte de `updateGoalsAction` aunque compartan tabla: las metas son un
+ * objetivo y esto es una preferencia de ritmo. Mezclarlas obligaría a enviar
+ * las cuatro duraciones cada vez que se cambia la meta diaria.
+ */
+export async function updatePomodoroAction(
+  input: unknown
+): Promise<ActionResult<PomodoroSettings>> {
+  const parsed = parseInput(updatePomodoroSchema, input);
+  if (!parsed.ok) return parsed.result;
+
+  try {
+    const { supabase, userId } = await requireUser();
+    const { data, error } = await supabase
+      .from('profiles')
+      .update(parsed.data)
+      .eq('id', userId)
+      .select(
+        'pomodoro_focus_minutes, pomodoro_break_minutes, pomodoro_long_break_minutes, pomodoro_cycles_before_long_break'
+      )
+      .single();
+    if (error) throw new Error('No se pudo guardar la configuración del Pomodoro.');
+
+    // Se editan en /timer y en Configuración.
+    revalidatePath('/timer');
+    revalidatePath('/configuracion');
+    return actionOk({
+      focusMinutes: data.pomodoro_focus_minutes,
+      breakMinutes: data.pomodoro_break_minutes,
+      longBreakMinutes: data.pomodoro_long_break_minutes,
+      cyclesBeforeLongBreak: data.pomodoro_cycles_before_long_break,
+    });
+  } catch (e) {
+    return actionError(e, 'No se pudo guardar la configuración del Pomodoro.');
   }
 }

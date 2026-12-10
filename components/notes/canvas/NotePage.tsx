@@ -526,8 +526,8 @@ export function NotePage({
       ctx.save();
       ctx.setLineDash([6, 5]);
       ctx.lineWidth = 1.5 / scaleRef.current;
-      // El lienzo no entiende variables CSS: el acento (que cambia con el
-      // tema y el equipo favorito) se resuelve al dibujar.
+      // El lienzo no entiende variables CSS: el color de marca se resuelve al
+      // dibujar.
       const accent =
         getComputedStyle(document.documentElement).getPropertyValue('--color-primary').trim() || '#67b31f';
       ctx.strokeStyle = accent;

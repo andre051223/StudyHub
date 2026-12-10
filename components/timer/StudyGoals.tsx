@@ -1,8 +1,10 @@
 'use client';
 
 import { useState, useMemo } from 'react';
-import { Flame, Target, CheckCircle2, Edit2 } from 'lucide-react';
+import { Flame, Target, CheckCircle2, Edit2, Timer } from 'lucide-react';
+import type { PomodoroSettings } from '@/lib/types';
 import { StudyGoalsForm } from './StudyGoalsForm';
+import { PomodoroSettingsForm } from './PomodoroSettingsForm';
 import {
   onlyCompleted,
   minutesOnDay,
@@ -15,19 +17,25 @@ interface Props {
   sessions: StatsSession[];
   dailyGoal: number;
   weeklyGoal: number;
+  /** Ajustes del ciclo Pomodoro; los edita esta pestaña y los usa el reloj. */
+  pomodoro: PomodoroSettings;
+  onPomodoroChange: (settings: PomodoroSettings) => void;
 }
 
 /**
- * Pestaña «Metas» de /timer: racha y progreso de las metas diaria y semanal.
- * Las metas también se editan en Configuración › Metas de estudio, con el
- * mismo formulario (`StudyGoalsForm`).
+ * Pestaña «Metas» de /timer: racha, progreso de las metas diaria y semanal y
+ * ciclo Pomodoro. Las metas y el Pomodoro también se editan en Configuración,
+ * con los mismos formularios (`StudyGoalsForm`, `PomodoroSettingsForm`).
  */
 export function StudyGoals({
   sessions,
   dailyGoal: initialDaily,
   weeklyGoal: initialWeekly,
+  pomodoro,
+  onPomodoroChange,
 }: Props) {
   const [editing, setEditing] = useState(false);
+  const [editingPomodoro, setEditingPomodoro] = useState(false);
   const [dailyGoal, setDailyGoal] = useState(initialDaily);
   const [weeklyGoal, setWeeklyGoal] = useState(initialWeekly);
 
@@ -89,7 +97,7 @@ export function StudyGoals({
           />
         </div>
         <p className="flex items-center justify-end gap-1.5 text-xs text-[var(--color-gray-mid)]">
-          {dailyPct >= 100 && <span className="checkered inline-block w-3 h-3 rounded-[2px]" aria-hidden />}
+          {dailyPct >= 100 && <CheckCircle2 size={12} className="text-[var(--color-primary)]" aria-hidden />}
           {dailyPct >= 100 ? '¡Meta cumplida!' : `${dailyPct}% completado`}
         </p>
       </div>
@@ -115,9 +123,49 @@ export function StudyGoals({
           />
         </div>
         <p className="flex items-center justify-end gap-1.5 text-xs text-[var(--color-gray-mid)]">
-          {weeklyPct >= 100 && <span className="checkered inline-block w-3 h-3 rounded-[2px]" aria-hidden />}
+          {weeklyPct >= 100 && <CheckCircle2 size={12} className="text-[var(--color-primary)]" aria-hidden />}
           {weeklyPct >= 100 ? '¡Meta cumplida!' : `${weeklyPct}% completado`}
         </p>
+      </div>
+
+      {/* Ciclo Pomodoro (migración 009). */}
+      <div className="border-t border-[var(--color-gray-border)] pt-5 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Timer size={15} className="text-[var(--color-primary)]" />
+            <span className="text-sm font-medium text-[var(--color-text)]">Ciclo Pomodoro</span>
+          </div>
+          {!editingPomodoro && (
+            <button
+              onClick={() => setEditingPomodoro(true)}
+              className="flex items-center gap-1.5 text-sm text-[var(--color-text-soft)] hover:text-[var(--color-primary)] transition-colors"
+            >
+              <Edit2 size={14} />
+              Ajustar
+            </button>
+          )}
+        </div>
+
+        {editingPomodoro ? (
+          <div className="border border-[var(--color-gray-border)] rounded-xl p-4">
+            {/* Mismo formulario que Configuración › Pomodoro. */}
+            <PomodoroSettingsForm
+              value={pomodoro}
+              idPrefix="timer-pomodoro"
+              onSaved={(settings) => {
+                onPomodoroChange(settings);
+                setEditingPomodoro(false);
+              }}
+              onCancel={() => setEditingPomodoro(false)}
+            />
+          </div>
+        ) : (
+          <p className="text-sm text-[var(--color-text-soft)]">
+            {pomodoro.focusMinutes} min de foco · {pomodoro.breakMinutes} min de descanso ·
+            descanso largo de {pomodoro.longBreakMinutes} min cada{' '}
+            {pomodoro.cyclesBeforeLongBreak} bloques.
+          </p>
+        )}
       </div>
 
       {/* Edit goals */}

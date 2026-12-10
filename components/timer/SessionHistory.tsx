@@ -7,10 +7,7 @@ import { localDayKey, type FocusRatingKey } from '@/lib/stats';
 import { LocalTimestamp } from '@/components/shared/LocalTimestamp';
 import { FocusChip } from './focusRating';
 
-/**
- * Cómo se llama cada modo en el historial. `pomodoro` está retirado, pero las
- * sesiones antiguas se siguen mostrando con su etiqueta.
- */
+/** Cómo se llama cada modo en el historial. */
 const MODE_LABELS: Record<StudyMode, string> = {
   simple: 'Trabajo profundo',
   stopwatch: 'Cronómetro',
@@ -54,7 +51,7 @@ export function SessionHistory({ sessions, onCreate, onEdit }: Props) {
         </p>
         <button
           onClick={onCreate}
-          className="flex items-center gap-1.5 mt-4 px-4 py-2 text-sm font-semibold bg-[var(--color-primary)] text-[var(--color-on-primary)] font-display rounded-lg hover:bg-[var(--color-primary-dark)] transition-colors"
+          className="flex items-center gap-1.5 mt-4 px-4 py-2 text-sm font-semibold bg-[var(--color-primary)] text-[var(--color-on-primary)] rounded-lg hover:bg-[var(--color-primary-dark)] transition-colors"
         >
           <Plus size={15} />
           Registrar sesión

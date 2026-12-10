@@ -1,19 +1,26 @@
 'use client';
 
-import { Pause, Play, Square } from 'lucide-react';
+import { Coffee, Pause, Play, SkipForward, Square, X } from 'lucide-react';
 import { formatDuration } from '@/lib/utils';
 
 interface Props {
   secondsLeft: number;
-  /** «Trabajo profundo» o «Cronómetro». */
-  modeLabel: string;
+  phaseLabel: string;
   isRunning: boolean;
   isPaused: boolean;
+  /** La fase en curso es un descanso del Pomodoro (el punto se pinta en gris). */
+  isRest: boolean;
+  /** Bloque Pomodoro terminado, a la espera de arrancar el descanso. */
+  awaitingBreak: boolean;
+  /** Descanso terminado, a la espera de arrancar el siguiente bloque. */
+  awaitingFocus: boolean;
   onPause: () => void;
   onResume: () => void;
   onStop: () => void;
-  /** La ventana sigue abierta al terminar: desde aquí se puede iniciar otra sesión. */
   onStart: () => void;
+  onSkip: () => void;
+  /** Texto del botón de arranque (p. ej. "Iniciar bloque 3" en el Pomodoro). */
+  startLabel?: string;
 }
 
 // La ventana flotante no carga Tailwind, así que replica a mano el diseño de
@@ -37,6 +44,7 @@ const css = `
     flex-shrink: 0; width: clamp(8px, 2.6vw, 12px); height: clamp(8px, 2.6vw, 12px);
     border-radius: 9999px; background: var(--color-primary, #67b31f);
   }
+  .mt-dot.rest { background: var(--color-gray-mid, #6c757d); }
   .mt-dot.pulse { animation: mt-pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite; }
   @keyframes mt-pulse { 50% { opacity: 0.5; } }
   .mt-text { display: flex; flex-direction: column; line-height: 1.15; min-width: 0; }
@@ -46,14 +54,13 @@ const css = `
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   }
   .mt-time {
-    font-family: var(--font-titillium), system-ui, sans-serif;
     font-size: clamp(24px, min(11vw, 40vh), 72px); font-weight: 700;
     font-variant-numeric: tabular-nums; line-height: 1.05; white-space: nowrap;
   }
   .mt-actions { display: flex; flex-shrink: 0; align-items: center; gap: clamp(4px, 1.5vw, 8px); }
   .mt-icon, .mt-btn {
     display: flex; align-items: center; justify-content: center;
-    height: clamp(32px, min(10vw, 28vh), 44px); border-radius: 6px;
+    height: clamp(32px, min(10vw, 28vh), 44px); border-radius: 8px;
     cursor: pointer; font-family: inherit; transition: background-color 0.15s, color 0.15s;
   }
   .mt-icon {
@@ -77,15 +84,20 @@ const css = `
 
 export function MiniTimer({
   secondsLeft,
-  modeLabel,
+  phaseLabel,
   isRunning,
   isPaused,
+  isRest,
+  awaitingBreak,
+  awaitingFocus,
   onPause,
   onResume,
   onStop,
   onStart,
+  onSkip,
+  startLabel = 'Iniciar',
 }: Props) {
-  const label = isPaused ? `${modeLabel} · en pausa` : modeLabel;
+  const label = awaitingBreak ? 'Bloque completado' : isPaused ? `${phaseLabel} · en pausa` : phaseLabel;
 
   return (
     <div className="mt-root" role="region" aria-label="Sesión de estudio en curso">
@@ -94,7 +106,7 @@ export function MiniTimer({
       <div className="mt-info">
         <span
           aria-hidden
-          className={`mt-dot${isRunning && !isPaused ? ' pulse' : ''}`}
+          className={`mt-dot${isRest ? ' rest' : ''}${isRunning && !isPaused ? ' pulse' : ''}`}
         />
         <span className="mt-text">
           <span className="mt-label" title={label}>{label}</span>
@@ -118,11 +130,39 @@ export function MiniTimer({
               <Square />
             </button>
           </>
+        ) : awaitingBreak ? (
+          <>
+            <button onClick={onStart} className="mt-btn primary">
+              <Coffee />
+              Descansar
+            </button>
+            {/* Solo icono: con el texto la ventana tendría que ser bastante más ancha. */}
+            <button
+              onClick={onSkip}
+              aria-label="Siguiente bloque"
+              title="Siguiente bloque"
+              className="mt-icon"
+            >
+              <SkipForward />
+            </button>
+          </>
         ) : (
-          <button onClick={onStart} className="mt-btn primary">
-            <Play />
-            Iniciar
-          </button>
+          <>
+            <button onClick={onStart} className="mt-btn primary">
+              <Play />
+              {startLabel}
+            </button>
+            {awaitingFocus && (
+              <button
+                onClick={onStop}
+                aria-label="Terminar la tanda"
+                title="Terminar la tanda"
+                className="mt-icon"
+              >
+                <X />
+              </button>
+            )}
+          </>
         )}
       </div>
     </div>

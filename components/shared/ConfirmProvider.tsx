@@ -98,7 +98,7 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
               <button
                 type="button"
                 onClick={() => settle(true)}
-                className={`rounded-lg px-4 py-2 text-sm font-semibold font-display transition-colors ${
+                className={`rounded-lg px-4 py-2 text-sm font-semibold transition-colors ${
                   danger
                     ? 'bg-red-600 text-white hover:bg-red-700'
                     : 'bg-[var(--color-primary)] text-[var(--color-on-primary)] hover:bg-[var(--color-primary-dark)]'

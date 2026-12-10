@@ -1,10 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import {
-  clampDeepWorkMinutes,
-  defaultTimerState,
-  LEGACY_FOCUS_MAX_SECONDS,
-  normalizeTimerState,
-} from './timer';
+import { DEFAULT_POMODORO, type TimerState } from './types';
+import { clampDeepWorkMinutes, defaultTimerState, normalizeTimerState, phaseMinutes } from './timer';
 
 // Sábado 28/11/2026, 10:00 hora local.
 const NOW = new Date(2026, 10, 28, 10, 0).getTime();
@@ -24,26 +20,39 @@ describe('clampDeepWorkMinutes', () => {
   });
 });
 
-describe('normalizeTimerState', () => {
-  it('basura o nada da el estado por defecto', () => {
-    expect(normalizeTimerState(null, NOW)).toEqual({ state: defaultTimerState, legacyBlock: null });
-    expect(normalizeTimerState('x', NOW).state).toEqual(defaultTimerState);
+describe('phaseMinutes', () => {
+  const pomodoro = { ...DEFAULT_POMODORO, focusMinutes: 30, breakMinutes: 7, longBreakMinutes: 20 };
+  const at = (over: Partial<TimerState>): TimerState => ({ ...defaultTimerState, ...over });
+
+  it('fuera del Pomodoro manda la duración elegida', () => {
+    expect(phaseMinutes(at({ mode: 'simple', durationMinutes: 40 }), pomodoro)).toBe(40);
   });
 
-  it('descarta los campos del Pomodoro de versiones anteriores', () => {
-    const { state } = normalizeTimerState({ mode: 'simple', durationMinutes: 30, phase: 'focus', cyclesDone: 2 }, NOW);
-    expect(state).not.toHaveProperty('phase');
-    expect(state).not.toHaveProperty('cyclesDone');
-    expect(state.durationMinutes).toBe(30);
+  it('en Pomodoro manda la fase', () => {
+    expect(phaseMinutes(at({ mode: 'pomodoro', phase: 'focus' }), pomodoro)).toBe(30);
+    expect(phaseMinutes(at({ mode: 'pomodoro', phase: 'break' }), pomodoro)).toBe(7);
+    expect(phaseMinutes(at({ mode: 'pomodoro', phase: 'long_break' }), pomodoro)).toBe(20);
+  });
+});
+
+describe('normalizeTimerState', () => {
+  it('basura o nada da el estado por defecto', () => {
+    expect(normalizeTimerState(null, NOW)).toEqual(defaultTimerState);
+    expect(normalizeTimerState('x', NOW)).toEqual(defaultTimerState);
   });
 
   it('una duración guardada mayor a 45 queda en 45, también con el reloj en marcha', () => {
-    const { state, legacyBlock } = normalizeTimerState(
+    const state = normalizeTimerState(
       { mode: 'simple', durationMinutes: 90, isRunning: true, startedAt: NOW - 5 * MIN, sessionId: 'abc' },
       NOW
     );
     expect(state).toMatchObject({ mode: 'simple', durationMinutes: 45, isRunning: true, sessionId: 'abc' });
-    expect(legacyBlock).toBeNull();
+  });
+
+  it('fuera del Pomodoro la fase y los bloques vuelven a sus valores por defecto', () => {
+    const state = normalizeTimerState({ mode: 'simple', phase: 'break', cyclesDone: 3 }, NOW);
+    expect(state.phase).toBe('focus');
+    expect(state.cyclesDone).toBe(0);
   });
 
   it('conserva un cronómetro en pausa tal cual', () => {
@@ -58,90 +67,62 @@ describe('normalizeTimerState', () => {
       taskId: 'task',
       sessionId: 'sid',
     };
-    expect(normalizeTimerState(raw, NOW).state).toEqual({
+    expect(normalizeTimerState(raw, NOW)).toEqual({ ...defaultTimerState, ...raw });
+  });
+
+  it('un Pomodoro detenido a la espera del descanso conserva fase y bloques', () => {
+    const state = normalizeTimerState(
+      { mode: 'pomodoro', phase: 'break', cyclesDone: 1, isRunning: false, categoryId: 'cat', taskId: 't1' },
+      NOW
+    );
+    expect(state).toEqual({
       ...defaultTimerState,
-      ...raw,
-    });
-  });
-
-  it('un Pomodoro detenido queda en Trabajo profundo detenido, con tarea y categoría', () => {
-    const { state, legacyBlock } = normalizeTimerState(
-      { mode: 'pomodoro', phase: 'break', cyclesDone: 1, isRunning: false, categoryId: 'cat', taskId: 't1', durationMinutes: 25 },
-      NOW
-    );
-    expect(state).toEqual({ ...defaultTimerState, categoryId: 'cat', taskId: 't1', durationMinutes: 25 });
-    expect(legacyBlock).toBeNull();
-  });
-
-  it('un descanso en marcha no se guarda: no es estudio', () => {
-    const { state, legacyBlock } = normalizeTimerState(
-      { mode: 'pomodoro', phase: 'long_break', isRunning: true, startedAt: NOW - 10 * MIN },
-      NOW
-    );
-    expect(state.isRunning).toBe(false);
-    expect(state.mode).toBe('simple');
-    expect(legacyBlock).toBeNull();
-  });
-
-  it('un bloque de foco en marcha se devuelve para guardarlo, sin las pausas', () => {
-    const startedAt = NOW - 20 * MIN;
-    const { state, legacyBlock } = normalizeTimerState(
-      {
-        mode: 'pomodoro',
-        phase: 'focus',
-        isRunning: true,
-        startedAt,
-        totalPausedMs: 2 * MIN,
-        sessionId: 'sid',
-        categoryId: 'cat',
-        taskId: null,
-      },
-      NOW
-    );
-    expect(state).toMatchObject({ mode: 'simple', isRunning: false, startedAt: null, categoryId: 'cat' });
-    expect(legacyBlock).toEqual({
-      sessionId: 'sid',
+      mode: 'pomodoro',
+      phase: 'break',
+      cyclesDone: 1,
       categoryId: 'cat',
-      taskId: null,
-      startedAt,
-      elapsedSeconds: 18 * 60,
-      endAt: NOW,
+      taskId: 't1',
     });
   });
 
-  it('un bloque en pausa cuenta hasta la pausa', () => {
-    const startedAt = NOW - 30 * MIN;
-    const { legacyBlock } = normalizeTimerState(
-      { mode: 'pomodoro', phase: 'focus', isRunning: true, isPaused: true, startedAt, pausedAt: startedAt + 12 * MIN },
+  it('un bloque de foco en marcha sigue en marcha', () => {
+    const startedAt = NOW - 20 * MIN;
+    const state = normalizeTimerState(
+      { mode: 'pomodoro', phase: 'focus', cyclesDone: 2, isRunning: true, startedAt, totalPausedMs: 2 * MIN, sessionId: 'sid' },
       NOW
     );
-    expect(legacyBlock?.elapsedSeconds).toBe(12 * 60);
+    expect(state).toMatchObject({
+      mode: 'pomodoro',
+      phase: 'focus',
+      cyclesDone: 2,
+      isRunning: true,
+      startedAt,
+      totalPausedMs: 2 * MIN,
+      sessionId: 'sid',
+    });
   });
 
-  it('un bloque olvidado durante horas se guarda con tope de 90 minutos', () => {
-    const startedAt = NOW - 5 * 60 * MIN;
-    const { legacyBlock } = normalizeTimerState(
-      { mode: 'pomodoro', phase: 'focus', isRunning: true, startedAt },
+  it('una pausa sin instante guardado se fija en `now`', () => {
+    const state = normalizeTimerState(
+      { mode: 'pomodoro', phase: 'long_break', isRunning: true, isPaused: true, startedAt: NOW - 3 * MIN },
       NOW
     );
-    expect(legacyBlock?.elapsedSeconds).toBe(LEGACY_FOCUS_MAX_SECONDS);
-    expect(legacyBlock?.endAt).toBe(startedAt + LEGACY_FOCUS_MAX_SECONDS * 1000);
+    expect(state.pausedAt).toBe(NOW);
+    expect(state.phase).toBe('long_break');
   });
 
-  it('un estado de una versión sin `phase` con Pomodoro en marcha se trata como foco', () => {
-    const { legacyBlock } = normalizeTimerState(
-      { mode: 'pomodoro', isRunning: true, startedAt: NOW - 3 * MIN },
-      NOW
-    );
-    expect(legacyBlock?.elapsedSeconds).toBe(180);
+  it('una fase desconocida o ausente se trata como foco', () => {
+    expect(normalizeTimerState({ mode: 'pomodoro', phase: 'siesta' }, NOW).phase).toBe('focus');
+    expect(normalizeTimerState({ mode: 'pomodoro' }, NOW).phase).toBe('focus');
   });
 
-  it('un modo desconocido cae en Trabajo profundo detenido sin guardar nada', () => {
-    const { state, legacyBlock } = normalizeTimerState(
-      { mode: 'manual', isRunning: true, startedAt: NOW - MIN },
-      NOW
-    );
+  it('bloques negativos o no numéricos quedan en 0', () => {
+    expect(normalizeTimerState({ mode: 'pomodoro', cyclesDone: -2 }, NOW).cyclesDone).toBe(0);
+    expect(normalizeTimerState({ mode: 'pomodoro', cyclesDone: '3' }, NOW).cyclesDone).toBe(0);
+  });
+
+  it('un modo desconocido cae en Trabajo profundo detenido', () => {
+    const state = normalizeTimerState({ mode: 'manual', isRunning: true, startedAt: NOW - MIN }, NOW);
     expect(state).toEqual(defaultTimerState);
-    expect(legacyBlock).toBeNull();
   });
 });

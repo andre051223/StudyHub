@@ -4,8 +4,8 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  BookOpen,
   CalendarDays,
-  Flag,
   LogOut,
   Menu,
   NotebookPen,
@@ -23,10 +23,8 @@ import { createClient } from '@/lib/supabase/client';
 import { clearOfflineNotes } from '@/lib/offline';
 import { useSidebarState } from '@/hooks/useHtmlPreference';
 import { cn, initialsOf } from '@/lib/utils';
-import type { F1TeamSlug } from '@/lib/f1/teams';
-import { RacingAvatar } from '@/components/f1/RacingAvatar';
-import { clearTeam } from '@/components/f1/teamTheme';
 import { ThemeToggle } from './ThemeToggle';
+import { UserAvatar } from './UserAvatar';
 
 /**
  * Navegación principal: barra lateral fija a la izquierda.
@@ -62,11 +60,9 @@ const FOCUSABLE = 'a[href], button:not([disabled]), [tabindex]:not([tabindex="-1
 interface SidebarProps {
   userEmail?: string;
   userName?: string;
-  racingNumber: number | null;
-  team: F1TeamSlug | null;
 }
 
-export function Sidebar({ userEmail, userName, racingNumber, team }: SidebarProps) {
+export function Sidebar({ userEmail, userName }: SidebarProps) {
   const pathname = usePathname();
   const router = useRouter();
   const supabase = useMemo(() => createClient(), []);
@@ -84,8 +80,6 @@ export function Sidebar({ userEmail, userName, racingNumber, team }: SidebarProp
     // Los apuntes guardados para leer sin conexión no se quedan en el equipo
     // después de cerrar sesión (ver lib/offline.ts).
     clearOfflineNotes();
-    // La pantalla de inicio de sesión vuelve al verde por defecto.
-    clearTeam();
     toast.success('Sesión cerrada');
     router.push('/login');
     router.refresh();
@@ -97,7 +91,7 @@ export function Sidebar({ userEmail, userName, racingNumber, team }: SidebarProp
   }
 
   const displayName = userName || userEmail || 'Usuario';
-  const avatar = <RacingAvatar racingNumber={racingNumber} team={team} initials={initialsOf(userName, userEmail)} />;
+  const avatar = <UserAvatar initials={initialsOf(userName, userEmail)} />;
 
   return (
     <>
@@ -179,9 +173,9 @@ function Logo() {
   return (
     <Link href="/dashboard" aria-label="StudyHub, ir al inicio" className="flex items-center gap-2.5 min-w-0 rounded-md">
       <span className="w-9 h-9 rounded-md bg-[var(--color-primary)] flex items-center justify-center shrink-0">
-        <Flag size={18} strokeWidth={2.25} className="text-[var(--color-on-primary)]" aria-hidden />
+        <BookOpen size={18} strokeWidth={2.25} className="text-[var(--color-on-primary)]" aria-hidden />
       </span>
-      <span className="sidebar-label font-display font-black text-xl uppercase tracking-wide text-[var(--color-text)] -skew-x-6">
+      <span className="sidebar-label font-bold text-xl text-[var(--color-text)]">
         StudyHub
       </span>
     </Link>
@@ -201,7 +195,7 @@ function NavList({ pathname, onNavigate }: { pathname: string; onNavigate?: () =
             aria-label={label}
             title={label}
             aria-current={active ? 'page' : undefined}
-            className={cn('sidebar-item', active && 'is-active accent-tab-active')}
+            className={cn('sidebar-item', active && 'is-active')}
           >
             <Icon size={18} strokeWidth={2.25} aria-hidden className="shrink-0 sidebar-icon" />
             <span className="sidebar-label">{label}</span>
@@ -384,7 +378,7 @@ function MobileDrawer({ pathname, avatar, displayName, userEmail, onClose, onNav
               href={href}
               onClick={onNavigate}
               aria-current={pathname.startsWith(href) ? 'page' : undefined}
-              className={cn('sidebar-item', pathname.startsWith(href) && 'is-active accent-tab-active')}
+              className={cn('sidebar-item', pathname.startsWith(href) && 'is-active')}
             >
               <Icon size={18} strokeWidth={2.25} aria-hidden className="shrink-0 sidebar-icon" />
               <span className="sidebar-label">{label}</span>

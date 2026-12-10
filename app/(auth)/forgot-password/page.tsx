@@ -53,7 +53,7 @@ export default function ForgotPasswordPage() {
           <div className="w-10 h-10 rounded-xl bg-[var(--color-primary)] flex items-center justify-center">
             <Flag size={22} strokeWidth={2.25} className="text-[var(--color-on-primary)]" />
           </div>
-          <span className="font-display font-bold text-2xl text-[var(--color-text)]">StudyHub</span>
+          <span className="font-bold text-2xl text-[var(--color-text)]">StudyHub</span>
         </div>
 
         {/* Card */}
@@ -106,7 +106,7 @@ export default function ForgotPasswordPage() {
                 <button
                   type="submit"
                   disabled={isSubmitting}
-                  className="w-full flex items-center justify-center gap-2 py-2.5 bg-[var(--color-primary)] text-[var(--color-on-primary)] font-display font-semibold rounded-lg hover:bg-[var(--color-primary-dark)] disabled:opacity-60 disabled:cursor-not-allowed transition-colors"
+                  className="w-full flex items-center justify-center gap-2 py-2.5 bg-[var(--color-primary)] text-[var(--color-on-primary)] font-semibold rounded-lg hover:bg-[var(--color-primary-dark)] disabled:opacity-60 disabled:cursor-not-allowed transition-colors"
                 >
                   {isSubmitting && <Loader2 size={18} className="animate-spin" />}
                   Enviar enlace de recuperación

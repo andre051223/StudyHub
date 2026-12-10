@@ -180,7 +180,7 @@ export function HabitTracker({
             onClick={onToday}
             aria-label="Ir a la semana actual"
             title="Ir a la semana actual"
-            className="h-9 px-3 rounded-lg text-sm font-display font-semibold text-[var(--color-text-soft)] hover:bg-[var(--color-gray-light)] hover:text-[var(--color-text)] transition-colors"
+            className="h-9 px-3 rounded-lg text-sm font-semibold text-[var(--color-text-soft)] hover:bg-[var(--color-gray-light)] hover:text-[var(--color-text)] transition-colors"
           >
             Hoy
           </button>

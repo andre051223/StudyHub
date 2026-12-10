@@ -4,7 +4,8 @@ import type { StudySession } from '../types';
 import {
   SessionModel,
   MAX_DEEP_WORK_MINUTES,
-  POMODORO_RETIRED_MESSAGE,
+  MIN_POMODORO_FOCUS_MINUTES,
+  MAX_POMODORO_FOCUS_MINUTES,
   type CreateSessionInput,
 } from './SessionModel';
 
@@ -78,14 +79,42 @@ describe('SessionModel.create: Trabajo profundo', () => {
     ).rejects.toThrow();
   });
 
-  it('crear una sesión de Pomodoro falla aunque la duración fuera válida antes', async () => {
+});
+
+describe('SessionModel.create: Pomodoro', () => {
+  it('crear un bloque de foco de 25 min pasa y guarda los ciclos', async () => {
     const { client, calls } = fakeSupabase();
     await expect(
-      new SessionModel(client).create(input({ mode: 'pomodoro', duration_minutes: 25 }), USER)
-    ).rejects.toThrow(POMODORO_RETIRED_MESSAGE);
-    expect(calls.inserted).toBeNull();
+      new SessionModel(client).create(
+        input({ mode: 'pomodoro', duration_minutes: 25, pomodoro_cycles_completed: 2 }),
+        USER
+      )
+    ).resolves.toBeTruthy();
+    expect(calls.inserted).toMatchObject({
+      mode: 'pomodoro',
+      duration_minutes: 25,
+      pomodoro_cycles_completed: 2,
+    });
   });
 
+  it('el bloque de foco admite de 5 a 90 min', async () => {
+    const { client } = fakeSupabase();
+    const model = new SessionModel(client);
+    await expect(
+      model.create(input({ mode: 'pomodoro', duration_minutes: MIN_POMODORO_FOCUS_MINUTES }), USER)
+    ).resolves.toBeTruthy();
+    await expect(
+      model.create(input({ mode: 'pomodoro', duration_minutes: MAX_POMODORO_FOCUS_MINUTES }), USER)
+    ).resolves.toBeTruthy();
+    await expect(model.create(input({ mode: 'pomodoro', duration_minutes: 4 }), USER)).rejects.toThrow(
+      'entre 5 y 90'
+    );
+    await expect(model.create(input({ mode: 'pomodoro', duration_minutes: 91 }), USER)).rejects.toThrow();
+    await expect(model.create(input({ mode: 'pomodoro', duration_minutes: null }), USER)).rejects.toThrow();
+  });
+});
+
+describe('SessionModel.create: otros modos', () => {
   it('el cronómetro y el registro manual no cambian: sin duración planeada', async () => {
     const { client } = fakeSupabase();
     const model = new SessionModel(client);
@@ -121,14 +150,14 @@ describe('SessionModel.update: sesiones existentes', () => {
     await expect(model.update('s1', { duration_minutes: 121 }, USER)).rejects.toThrow('entre 10 y 120');
   });
 
-  it('editar o corregir una sesión antigua de Pomodoro sigue funcionando', async () => {
+  it('editar o corregir una sesión de Pomodoro funciona', async () => {
     const { client } = fakeSupabase({ id: 'p1', user_id: USER, mode: 'pomodoro', duration_minutes: 25 });
     const model = new SessionModel(client);
     await expect(model.update('p1', { notes: 'Cálculo' }, USER)).resolves.toBeTruthy();
     await expect(model.update('p1', { duration_minutes: 30 }, USER)).resolves.toBeTruthy();
   });
 
-  it('eliminar una sesión antigua de Pomodoro sigue funcionando', async () => {
+  it('eliminar una sesión de Pomodoro funciona', async () => {
     // `delete` encadena `.delete().eq().eq()` y espera el resultado.
     const q: Record<string, unknown> = {};
     for (const m of ['select', 'eq']) q[m] = () => q;

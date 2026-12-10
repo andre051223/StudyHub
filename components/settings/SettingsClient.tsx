@@ -11,6 +11,7 @@ import {
   Sun,
   Tags,
   Target,
+  Timer,
   Volume2,
 } from 'lucide-react';
 import type { Category } from '@/lib/types';
@@ -19,6 +20,8 @@ import { useSidebarState, useTheme, type SidebarState, type Theme } from '@/hook
 import { useSoundEnabled } from '@/hooks/useSoundPreference';
 import { CategoriesClient } from '@/components/categories/CategoriesClient';
 import { StudyGoalsForm } from '@/components/timer/StudyGoalsForm';
+import { PomodoroSettingsForm } from '@/components/timer/PomodoroSettingsForm';
+import { useTimer } from '@/components/timer/TimerProvider';
 
 interface Props {
   categories: Category[];
@@ -30,6 +33,7 @@ const SECTIONS = [
   { id: 'apariencia', label: 'Apariencia' },
   { id: 'categorias', label: 'Categorías' },
   { id: 'metas', label: 'Metas de estudio' },
+  { id: 'pomodoro', label: 'Pomodoro' },
   { id: 'sonido', label: 'Sonido' },
 ] as const;
 
@@ -45,6 +49,9 @@ export function SettingsClient({ categories, dailyGoal, weeklyGoal }: Props) {
   const [theme, setTheme] = useTheme();
   const [sidebar, setSidebar] = useSidebarState();
   const [soundOn, setSoundOn] = useSoundEnabled();
+  // Los ajustes del Pomodoro viven en el reloj global (TimerProvider): al
+  // guardarlos aquí se le pasan para que la próxima tanda ya los use.
+  const { pomodoro, setPomodoro } = useTimer();
 
   return (
     <div className="space-y-6">
@@ -54,7 +61,7 @@ export function SettingsClient({ categories, dailyGoal, weeklyGoal }: Props) {
           <a
             key={s.id}
             href={`#${s.id}`}
-            className="px-3 py-1.5 text-xs font-display font-semibold uppercase tracking-wide rounded-md border border-[var(--color-gray-border)] text-[var(--color-text-soft)] hover:border-[var(--color-primary)] hover:text-[var(--color-text)] transition-colors"
+            className="px-3 py-1.5 text-xs font-medium rounded-md border border-[var(--color-gray-border)] text-[var(--color-text-soft)] hover:border-[var(--color-primary)] hover:text-[var(--color-text)] transition-colors"
           >
             {s.label}
           </a>
@@ -107,6 +114,17 @@ export function SettingsClient({ categories, dailyGoal, weeklyGoal }: Props) {
       >
         <div className="bg-[var(--color-surface)] rounded-2xl shadow-[var(--shadow-card)] p-5">
           <StudyGoalsForm dailyGoal={dailyGoal} weeklyGoal={weeklyGoal} idPrefix="settings-goals" />
+        </div>
+      </Section>
+
+      <Section
+        id="pomodoro"
+        icon={Timer}
+        title="Pomodoro"
+        description="Duración de los bloques de foco y de los descansos, y cuántos bloques hay antes del descanso largo."
+      >
+        <div className="bg-[var(--color-surface)] rounded-2xl shadow-[var(--shadow-card)] p-5">
+          <PomodoroSettingsForm value={pomodoro} onSaved={setPomodoro} idPrefix="settings-pomodoro" />
         </div>
       </Section>
 

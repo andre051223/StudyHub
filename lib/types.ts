@@ -1,5 +1,3 @@
-import type { F1TeamSlug } from '@/lib/f1/teams';
-
 export interface Profile {
   id: string;
   full_name: string;
@@ -7,23 +5,27 @@ export interface Profile {
   created_at: string;
   daily_goal_minutes: number;
   weekly_goal_minutes: number;
-  /**
-   * @deprecated Ajustes del ciclo Pomodoro (migración 009). El modo se retiró
-   * de la interfaz; las columnas se conservan en la base, pero la app ya no
-   * las lee ni las escribe.
-   */
+  /** Ajustes del ciclo Pomodoro (migración 009). */
   pomodoro_focus_minutes: number;
-  /** @deprecated Ver `pomodoro_focus_minutes`. */
   pomodoro_break_minutes: number;
-  /** @deprecated Ver `pomodoro_focus_minutes`. */
   pomodoro_long_break_minutes: number;
-  /** @deprecated Ver `pomodoro_focus_minutes`. */
   pomodoro_cycles_before_long_break: number;
-  /** Número de piloto del avatar, 1–99; null = iniciales (migración 012). */
-  racing_number: number | null;
-  /** Equipo de F1 favorito: define el acento de la app; null = verde (migración 012). */
-  favorite_team: F1TeamSlug | null;
 }
+
+/** Los cuatro números que definen un ciclo Pomodoro, ya en camelCase. */
+export interface PomodoroSettings {
+  focusMinutes: number;
+  breakMinutes: number;
+  longBreakMinutes: number;
+  cyclesBeforeLongBreak: number;
+}
+
+export const DEFAULT_POMODORO: PomodoroSettings = {
+  focusMinutes: 25,
+  breakMinutes: 5,
+  longBreakMinutes: 15,
+  cyclesBeforeLongBreak: 4,
+};
 
 /**
  * @deprecated Las carpetas se convirtieron en cuadernos (migración 011). La
@@ -130,16 +132,18 @@ export interface Category {
  */
 /**
  * Modo de una sesión guardada. `simple` es «Trabajo profundo» en la interfaz
- * (el valor interno no cambia). `pomodoro` está retirado: solo existe en
- * sesiones antiguas, que se siguen mostrando y contando; no se crean nuevas.
+ * (el valor interno no cambia).
  */
 export type StudyMode = 'simple' | 'stopwatch' | 'pomodoro' | 'manual';
 
-/** Modos que puede cronometrar el reloj hoy. */
-export type TimerMode = Extract<StudyMode, 'simple' | 'stopwatch'>;
+/** Modos que puede cronometrar el reloj (todos menos el registro manual). */
+export type TimerMode = Extract<StudyMode, 'simple' | 'stopwatch' | 'pomodoro'>;
 
 /** Calidad percibida de la sesión, contestada al terminarla (migración 009). */
 export type FocusRating = 'focused' | 'ok' | 'distracted';
+
+/** Fase del ciclo Pomodoro. Solo `focus` cuenta como tiempo estudiado. */
+export type PomodoroPhase = 'focus' | 'break' | 'long_break';
 
 export interface StudySession {
   id: string;
@@ -169,7 +173,10 @@ export interface TimerState {
   isRunning: boolean;
   isPaused: boolean;
   mode: TimerMode;
-  /** Duración de «Trabajo profundo», 10–45 min. */
+  /**
+   * Duración de «Trabajo profundo», 10–45 min. En Pomodoro la duración la
+   * decide la fase (ver `phaseMinutes` en lib/timer.ts).
+   */
   durationMinutes: number;
   categoryId: string | null;
   /** Tarea sobre la que se estudia. Null = sesión suelta. */
@@ -178,6 +185,13 @@ export interface TimerState {
   pausedAt: number | null;
   totalPausedMs: number;
   sessionId: string | null;
+  /**
+   * Fase en curso del ciclo Pomodoro. Irrelevante en los otros modos, pero se
+   * guarda siempre para no tener que estrechar el tipo en cada lectura.
+   */
+  phase: PomodoroPhase;
+  /** Pomodoros de foco completados en la tanda actual. */
+  cyclesDone: number;
 }
 
 // ─────────────────────────────────────────────────────────────

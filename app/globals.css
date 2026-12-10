@@ -8,84 +8,62 @@
   --color-primary: #67b31f;
   --color-primary-dark: #5a9e1b;
   --color-primary-light: #7cc934;
-  --color-gray-light: #ededf0;
-  --color-gray-mid: #666673;
-  --color-gray-border: #dcdce2;
-  --color-text: #15151e;
-  --color-text-soft: #3d3d4a;
-}
-
-/* `font-display`: la tipografía técnica de los rótulos (Titillium Web). */
-@theme inline {
-  --font-display: var(--font-titillium), var(--font-roboto), system-ui, sans-serif;
+  --color-gray-light: #f8f9fa;
+  --color-gray-mid: #6c757d;
+  --color-gray-border: #e2e8f0;
+  --color-text: #1a1a1a;
+  --color-text-soft: #444444;
 }
 
 /* ─────────────────────────────────────────────────────────────
-   Paleta de carbono y acento
+   Paleta
    ─────────────────────────────────────────────────────────────
-   Neutros tipo fibra de carbono y un único color de acento por usuario.
-
-   El acento son dos variables: `--color-primary` (el color) y
-   `--color-on-primary` (texto o icono que va encima). Todo lo demás se deriva
-   de ellas con color-mix, así que el equipo favorito (lib/f1/teams.ts) solo
-   tiene que redefinir esas dos para recolorear la app entera.
-
-   Sin equipo, el acento es el verde de marca. En modo claro se usa una
-   variante algo más oscura (#5b9e1b) para que llegue a 3:1 contra la
-   superficie; el blanco encima se mantiene como excepción de marca. */
+   Neutros claros (u oscuros) y el verde de marca como único color de acción.
+   `--color-on-primary` es el texto o icono que va encima del verde, y las
+   variantes del acento se derivan con color-mix. */
 :root {
   /* Renderiza los controles nativos (select/option, date, scrollbar, autofill)
      con la paleta clara por defecto. */
   color-scheme: light;
-  --color-primary: #5b9e1b;
-  --color-on-primary: #ffffff;
-  --color-primary-dark: color-mix(in srgb, var(--color-primary) 85%, #000000);
-  --color-primary-light: color-mix(in srgb, var(--color-primary) 80%, #ffffff);
-  --color-primary-soft: color-mix(in srgb, var(--color-primary) 10%, transparent);
-  --color-white: #ffffff;
-  --color-black: #000000;
-  --color-gray-light: #ededf0;
-  --color-gray-mid: #666673;
-  --color-gray-border: #dcdce2;
-  --color-text: #15151e;
-  --color-text-soft: #3d3d4a;
-  /* Superficies dependientes del tema */
-  --color-bg: #f4f4f6;
-  --color-surface: #ffffff;
-  --color-surface-soft: #ededf0;
-  --shadow-card: 0 2px 16px rgba(21, 21, 30, 0.07);
-  --shadow-card-hover: 0 8px 32px color-mix(in srgb, var(--color-primary) 15%, transparent);
-  --radius-sm: 3px;
-  --radius-md: 6px;
-  --radius-lg: 12px;
-}
-
-/* Tema oscuro: redefine las variables dependientes del tema. */
-html[data-theme="dark"] {
-  /* Hace que el navegador pinte los dropdowns de <select>, los date pickers,
-     la barra de scroll y el autocompletado con su variante oscura. */
-  color-scheme: dark;
-  --color-primary: #67b31f;
-  --color-gray-light: #282832;
-  --color-gray-mid: #9a9aa8;
-  --color-gray-border: #34343f;
-  --color-text: #f2f2f5;
-  --color-text-soft: #bdbdc8;
-  --color-bg: #15151e;
-  --color-surface: #1f1f27;
-  --color-surface-soft: #282832;
-  --shadow-card: 0 2px 16px rgba(0, 0, 0, 0.4);
-  --shadow-card-hover: 0 8px 32px color-mix(in srgb, var(--color-primary) 25%, transparent);
-}
-
-/* La landing pública usa siempre el verde de marca original, sin variante ni
-   equipo: es la cara de StudyHub, no la de un usuario. */
-.brand-default {
   --color-primary: #67b31f;
   --color-on-primary: #ffffff;
   --color-primary-dark: #5a9e1b;
   --color-primary-light: #7cc934;
-  --color-primary-soft: #67b31f1a;
+  --color-primary-soft: color-mix(in srgb, var(--color-primary) 10%, transparent);
+  --color-white: #ffffff;
+  --color-black: #000000;
+  --color-gray-light: #f8f9fa;
+  --color-gray-mid: #6c757d;
+  --color-gray-border: #e2e8f0;
+  --color-text: #1a1a1a;
+  --color-text-soft: #444444;
+  /* Superficies dependientes del tema */
+  --color-bg: #f8f9fa;
+  --color-surface: #ffffff;
+  --color-surface-soft: #f8f9fa;
+  --shadow-card: 0 2px 16px rgba(0, 0, 0, 0.07);
+  --shadow-card-hover: 0 8px 32px rgba(103, 179, 31, 0.15);
+  --radius-sm: 4px;
+  --radius-md: 8px;
+  --radius-lg: 16px;
+}
+
+/* Tema oscuro: redefine las variables dependientes del tema.
+   El verde primario se mantiene como color de marca. */
+html[data-theme="dark"] {
+  /* Hace que el navegador pinte los dropdowns de <select>, los date pickers,
+     la barra de scroll y el autocompletado con su variante oscura. */
+  color-scheme: dark;
+  --color-gray-light: #1e2532;
+  --color-gray-mid: #9aa3b2;
+  --color-gray-border: #2d3543;
+  --color-text: #e8eaed;
+  --color-text-soft: #b4b9c2;
+  --color-bg: #11151c;
+  --color-surface: #1a1f29;
+  --color-surface-soft: #232a36;
+  --shadow-card: 0 2px 16px rgba(0, 0, 0, 0.4);
+  --shadow-card-hover: 0 8px 32px rgba(103, 179, 31, 0.25);
 }
 
 *,
@@ -356,108 +334,39 @@ select option {
    que trata cualquier clase `text-<algo>` como un tamaño de fuente y podría
    descartar una de las dos al fusionarlas. */
 @layer components {
-  /* 1 · Título de pantalla. Uno por página. Rótulo al estilo de la F1:
-     mayúsculas, leve inclinación y una línea fina de acento debajo que
-     termina en ángulo. El `skew` va en un bloque en línea para que la
-     inclinación no desplace el título respecto al contenido. */
+  /* 1 · Título de pantalla. Uno por página. */
   .heading-page {
-    position: relative;
-    display: block;
-    width: fit-content;
-    max-width: 100%;
-    padding-bottom: 0.45rem;
-    font-family: var(--font-display);
     font-size: 1.75rem;
     line-height: 1.15;
-    font-weight: 900;
-    letter-spacing: 0.01em;
-    text-transform: uppercase;
-    font-style: normal;
-    transform: skewX(-6deg);
-    transform-origin: left bottom;
-  }
-
-  .heading-page::after {
-    content: '';
-    position: absolute;
-    left: 0;
-    bottom: 0;
-    width: min(100%, 4.5rem);
-    height: 3px;
-    background: var(--color-primary);
-    /* Terminación en ángulo, como los rótulos de las transmisiones. */
-    clip-path: polygon(0 0, 100% 0, calc(100% - 4px) 100%, 0 100%);
+    font-weight: 700;
+    letter-spacing: -0.021em;
   }
 
   /* 2 · Título de sección o de modal. */
   .heading-section {
-    font-family: var(--font-display);
     font-size: 1.0625rem;
     line-height: 1.35;
-    font-weight: 700;
-    letter-spacing: 0;
+    font-weight: 600;
+    letter-spacing: -0.008em;
   }
 
   /* 3 · Etiqueta de grupo: versalitas para separar sin pesar. */
   .text-eyebrow {
-    font-family: var(--font-display);
     font-size: 0.6875rem;
     line-height: 1.4;
-    font-weight: 700;
-    letter-spacing: 0.1em;
+    font-weight: 600;
+    letter-spacing: 0.09em;
     text-transform: uppercase;
     color: var(--color-gray-mid);
   }
 
-  /* Cifras grandes (reloj del temporizador, reloj de Colombia, tarjetas de
-     métricas): tipografía técnica con dígitos de ancho fijo para que el
-     número no baile al cambiar. */
+  /* Cifras grandes (reloj de Tiempo de estudio, reloj de Colombia, tarjetas
+     de métricas): dígitos de ancho fijo para que el número no baile al
+     cambiar. */
   .figure-display {
-    font-family: var(--font-display);
     font-weight: 700;
     font-variant-numeric: tabular-nums;
-    letter-spacing: 0;
-  }
-
-  /* Elemento activo de navegación o pestaña: franja vertical de 3 px en el
-     acento con el borde superior en ángulo. Requiere `position: relative`
-     en el elemento (lo pone la propia clase). */
-  .accent-tab-active {
-    position: relative;
-  }
-
-  .accent-tab-active::before {
-    content: '';
-    position: absolute;
-    left: 0;
-    top: 15%;
-    bottom: 15%;
-    width: 3px;
-    background: var(--color-primary);
-    clip-path: polygon(0 3px, 100% 0, 100% 100%, 0 100%);
-  }
-
-  /* «Piano» de pista: franjas alternas de acento y neutro. Solo como detalle
-     mínimo, en el borde superior de la tarjeta principal del temporizador. */
-  .piano-strip {
-    height: 4px;
-    background: repeating-linear-gradient(
-      90deg,
-      var(--color-primary) 0 14px,
-      var(--color-surface-soft) 14px 28px
-    );
-  }
-
-  /* Bandera a cuadros, para estados vacíos o de logro (meta cumplida,
-     racha). Va en un elemento pequeño y decorativo. */
-  .checkered {
-    background-color: var(--color-surface);
-    background-image:
-      linear-gradient(45deg, var(--color-text) 25%, transparent 25%, transparent 75%, var(--color-text) 75%),
-      linear-gradient(45deg, var(--color-text) 25%, transparent 25%, transparent 75%, var(--color-text) 75%);
-    background-size: 8px 8px;
-    background-position: 0 0, 4px 4px;
-    opacity: 0.85;
+    letter-spacing: -0.01em;
   }
 
   /* 4 · Metadato: fechas, contadores, estados. Nunca compite con el cuerpo. */
@@ -512,8 +421,7 @@ select option {
   }
 }
 
-/* Iconos de navegación y botones con trazo algo más firme (2,25), al estilo
-   de la rotulación técnica. Solo los que llevan el grosor por defecto de
+/* Iconos de navegación y botones con trazo algo más firme (2,25). Solo los que llevan el grosor por defecto de
    lucide: un `strokeWidth` puesto a propósito en el componente se respeta. */
 :where(button, a, [role="button"], [role="tab"]) svg.lucide[stroke-width="2"] {
   stroke-width: 2.25;
@@ -554,10 +462,8 @@ select option {
     min-height: 2.75rem;
     padding: 0 0.875rem;
     border-radius: var(--radius-md);
-    font-family: var(--font-display);
     font-size: 0.9375rem;
-    font-weight: 600;
-    letter-spacing: 0.01em;
+    font-weight: 500;
     white-space: nowrap;
     color: var(--color-text-soft);
     transition: background-color 0.15s ease, color 0.15s ease;
@@ -573,9 +479,8 @@ select option {
     outline-offset: 2px;
   }
 
-  /* Activo: fondo tenue, franja de acento (accent-tab-active) e icono en el
-     acento. El texto queda en el color normal para no perder contraste con
-     acentos claros. */
+  /* Activo: fondo tenue e icono en el color de marca. El texto queda en el
+     color normal para no perder contraste. */
   .sidebar-item.is-active {
     background: var(--color-primary-soft);
     color: var(--color-text);

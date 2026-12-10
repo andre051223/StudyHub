@@ -14,14 +14,9 @@ import {
 import { createPortal } from 'react-dom';
 import { toast } from 'sonner';
 import { createSessionAction } from '@/app/(app)/timer/actions';
-import type { StudySession, TimerMode, TimerState } from '@/lib/types';
+import type { PomodoroSettings, StudySession, TimerMode, TimerState } from '@/lib/types';
 import { formatDuration } from '@/lib/utils';
-import {
-  defaultTimerState,
-  LEGACY_FOCUS_NOTE,
-  normalizeTimerState,
-  type LegacyFocusBlock,
-} from '@/lib/timer';
+import { defaultTimerState, normalizeTimerState, phaseMinutes } from '@/lib/timer';
 import { isSoundEnabled } from '@/hooks/useSoundPreference';
 import { MiniTimer } from './MiniTimer';
 
@@ -43,9 +38,10 @@ import { MiniTimer } from './MiniTimer';
 // guardaba otra sesión (8 clics = 8 sesiones y 8 avisos).
 
 //
-// Modos: «Trabajo profundo» (`simple`, cuenta atrás de 10 a 45 min) y
-// cronómetro (`stopwatch`). El Pomodoro se retiró: un estado guardado con él
-// se normaliza al cargar (lib/timer.ts, `normalizeTimerState`).
+// Modos: «Trabajo profundo» (`simple`, cuenta atrás de 10 a 45 min),
+// cronómetro (`stopwatch`) y Pomodoro (`pomodoro`, bloques de foco y
+// descansos; la duración de cada tramo la da la fase, ver `phaseMinutes`). El
+// estado guardado se normaliza al cargar (lib/timer.ts, `normalizeTimerState`).
 
 const STORAGE_KEY = 'studyhub_timer_state';
 
@@ -53,6 +49,7 @@ const STORAGE_KEY = 'studyhub_timer_state';
 export const TIMER_MODE_LABELS: Record<TimerMode, string> = {
   simple: 'Trabajo profundo',
   stopwatch: 'Cronómetro',
+  pomodoro: 'Pomodoro',
 };
 
 /**
@@ -102,10 +99,9 @@ const PIP_VARS = [
   '--color-primary-dark',
   '--color-primary-soft',
   '--color-on-primary',
-  '--font-titillium',
 ];
 
-/** Copia (o actualiza) en la ventana flotante el tema y el acento actuales. */
+/** Copia (o actualiza) en la ventana flotante el tema actual. */
 function syncPipStyles(pip: Window) {
   const root = getComputedStyle(document.documentElement);
   const vars = PIP_VARS.map((v) => `${v}: ${root.getPropertyValue(v).trim()};`).join(' ');
@@ -120,34 +116,10 @@ function syncPipStyles(pip: Window) {
 }
 
 /**
- * Copia a la ventana flotante las reglas `@font-face` de una familia. next/font
- * declara la fuente en las hojas de la pestaña; sin esto el reloj de la
- * ventana caería en la fuente del sistema.
+ * Estado leído de localStorage, normalizado a la versión actual (duración de
+ * «Trabajo profundo» de 10 a 45 min, fase del Pomodoro válida). Ver lib/timer.ts.
  */
-function copyFontFaces(pip: Window, family: string) {
-  const rules: string[] = [];
-  for (const sheet of Array.from(document.styleSheets)) {
-    let list: CSSRuleList;
-    try {
-      list = sheet.cssRules;
-    } catch {
-      continue; // hoja de otro origen: no se puede leer
-    }
-    for (const rule of Array.from(list)) {
-      if (rule instanceof CSSFontFaceRule && rule.cssText.includes(family)) rules.push(rule.cssText);
-    }
-  }
-  if (rules.length === 0) return;
-  const style = pip.document.createElement('style');
-  style.textContent = rules.join('\n');
-  pip.document.head.appendChild(style);
-}
-
-/**
- * Estado leído de localStorage, normalizado a la versión actual (sin
- * Pomodoro, duración de 10 a 45 min). Ver lib/timer.ts.
- */
-function parseStoredState(raw: string): ReturnType<typeof normalizeTimerState> | null {
+function parseStoredState(raw: string): TimerState | null {
   try {
     return normalizeTimerState(JSON.parse(raw), Date.now());
   } catch {
@@ -155,9 +127,9 @@ function parseStoredState(raw: string): ReturnType<typeof normalizeTimerState> |
   }
 }
 
-/** Instante (ms epoch) en que termina la cuenta atrás en curso. */
-function scheduledEnd(s: TimerState): number {
-  return s.startedAt! + s.totalPausedMs + s.durationMinutes * 60_000;
+/** Instante (ms epoch) en que termina el tramo en curso de un modo con cuenta atrás. */
+function scheduledEnd(s: TimerState, p: PomodoroSettings): number {
+  return s.startedAt! + s.totalPausedMs + phaseMinutes(s, p) * 60_000;
 }
 
 /** Margen a partir del cual un final se considera "tardío" (pestaña dormida). */
@@ -171,15 +143,15 @@ function computeElapsedSeconds(s: TimerState): number {
   return Math.max(0, Math.floor((now - s.startedAt! - s.totalPausedMs) / 1000));
 }
 
-function computeSecondsLeft(s: TimerState): number {
-  const total = s.durationMinutes * 60;
+function computeSecondsLeft(s: TimerState, p: PomodoroSettings): number {
+  const total = phaseMinutes(s, p) * 60;
   if (!s.isRunning && !s.isPaused) return total;
   return Math.max(0, total - computeElapsedSeconds(s));
 }
 
 /** Valor que muestra el reloj: restante en cuenta atrás, transcurrido en el cronómetro. */
-function displayValue(s: TimerState): number {
-  return s.mode === 'stopwatch' ? computeElapsedSeconds(s) : computeSecondsLeft(s);
+function displayValue(s: TimerState, p: PomodoroSettings): number {
+  return s.mode === 'stopwatch' ? computeElapsedSeconds(s) : computeSecondsLeft(s, p);
 }
 
 type SavedListener = (session: StudySession) => void;
@@ -188,10 +160,17 @@ interface TimerContextValue {
   state: TimerState;
   /** Para los ajustes previos al arranque: modo, duración, tarea, categoría. */
   setState: Dispatch<SetStateAction<TimerState>>;
-  /** Duración total de la cuenta atrás, en segundos. */
+  /** Duración total del tramo en curso, en segundos. */
   totalDuration: number;
-  /** «Trabajo profundo» o «Cronómetro». */
-  modeLabel: string;
+  /** «Trabajo profundo», «Cronómetro» o la fase del Pomodoro. */
+  phaseLabel: string;
+  /** Pomodoro detenido entre un bloque y su descanso, esperando decisión. */
+  awaitingBreak: boolean;
+  /** Pomodoro detenido tras un descanso, esperando a que empiece el siguiente bloque. */
+  awaitingFocus: boolean;
+  startLabel: string;
+  pomodoro: PomodoroSettings;
+  setPomodoro: (p: PomodoroSettings) => void;
   /** Sesión recién completada, a la espera de que el usuario diga cómo le fue. */
   pendingRating: StudySession | null;
   setPendingRating: Dispatch<SetStateAction<StudySession | null>>;
@@ -201,6 +180,7 @@ interface TimerContextValue {
   pause: () => void;
   resume: () => void;
   stop: () => void;
+  skipBreak: () => void;
   changeMode: (mode: TimerMode) => void;
   /** Suscripción a las sesiones que guarda el reloj (para refrescar listas). */
   onSessionSaved: (listener: SavedListener) => () => void;
@@ -228,12 +208,14 @@ export function useTimerClock(): number {
 }
 
 interface Props {
+  initialPomodoro: PomodoroSettings;
   children: React.ReactNode;
 }
 
-export function TimerProvider({ children }: Props) {
+export function TimerProvider({ initialPomodoro, children }: Props) {
   const [state, setStateRaw] = useState<TimerState>(defaultTimerState);
   const [secondsLeft, setSecondsLeft] = useState(defaultTimerState.durationMinutes * 60);
+  const [pomodoro, setPomodoro] = useState(initialPomodoro);
   const [pendingRating, setPendingRating] = useState<StudySession | null>(null);
   const [pipWindow, setPipWindow] = useState<Window | null>(null);
   const tickRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -255,6 +237,12 @@ export function TimerProvider({ children }: Props) {
     [commit]
   );
 
+  // Los callbacks asíncronos (latido, guardado) tienen que ver siempre los
+  // últimos ajustes del Pomodoro, que la pestaña de metas o Configuración
+  // pueden cambiar con el reloj en marcha.
+  const pomodoroRef = useRef(pomodoro);
+  useEffect(() => { pomodoroRef.current = pomodoro; });
+
   // Load persisted state on mount (client only). Se hace en un effect, y no en
   // un inicializador lazy de useState, para que el render del servidor y el
   // primer render del cliente coincidan (localStorage no existe en SSR) y no se
@@ -263,12 +251,8 @@ export function TimerProvider({ children }: Props) {
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
       const parsed = saved ? parseStoredState(saved) : null;
-      if (!parsed) return;
-      // Un bloque de Pomodoro que quedó en marcha es tiempo estudiado: se
-      // guarda antes de dejar el reloj en «Trabajo profundo» detenido.
-      if (parsed.legacyBlock) void saveLegacyBlock(parsed.legacyBlock);
       // eslint-disable-next-line react-hooks/set-state-in-effect -- hidratación desde localStorage
-      commit(parsed.state);
+      if (parsed) commit(parsed);
     } catch {}
   }, [commit]);
 
@@ -287,10 +271,8 @@ export function TimerProvider({ children }: Props) {
   useEffect(() => {
     function onStorage(e: StorageEvent) {
       if (e.key !== STORAGE_KEY || !e.newValue) return;
-      // Un bloque antiguo que llegue por aquí lo guarda la pestaña que lo
-      // cargó primero; esta solo adopta el estado normalizado.
       const next = parseStoredState(e.newValue);
-      if (next) commit(next.state);
+      if (next) commit(next);
     }
     window.addEventListener('storage', onStorage);
     return () => window.removeEventListener('storage', onStorage);
@@ -301,7 +283,14 @@ export function TimerProvider({ children }: Props) {
   const handleCompleteRef = useRef(handleComplete);
   useEffect(() => { handleCompleteRef.current = handleComplete; });
 
-  const modeLabel = TIMER_MODE_LABELS[state.mode];
+  const phaseLabel =
+    state.mode === 'pomodoro'
+      ? state.phase === 'focus'
+        ? `Foco · bloque ${state.cyclesDone + 1}`
+        : state.phase === 'long_break'
+        ? 'Descanso largo'
+        : 'Descanso'
+      : TIMER_MODE_LABELS[state.mode];
 
   // Tick. `secondsLeft` holds the value shown on screen: remaining seconds for
   // the countdown, elapsed seconds for the stopwatch.
@@ -310,7 +299,7 @@ export function TimerProvider({ children }: Props) {
       const onTick = () => {
         const s = stateRef.current;
         if (!s.isRunning || s.isPaused) return;
-        const value = displayValue(s);
+        const value = displayValue(s, pomodoroRef.current);
         setSecondsLeft(value);
         // The stopwatch counts up with no target, so it never auto-completes.
         // `handleComplete` deja el reloj parado de forma síncrona, así que el
@@ -348,13 +337,15 @@ export function TimerProvider({ children }: Props) {
     }
 
     if (tickRef.current) clearInterval(tickRef.current);
-    setSecondsLeft(displayValue(stateRef.current));
+    setSecondsLeft(displayValue(stateRef.current, pomodoroRef.current));
   }, [
     state.isRunning,
     state.isPaused,
     state.startedAt,
     state.durationMinutes,
     state.mode,
+    state.phase,
+    pomodoro,
   ]);
 
   // Mientras el reloj corre se retiene un Web Lock. Chromium (Chrome y Edge)
@@ -391,11 +382,10 @@ export function TimerProvider({ children }: Props) {
       // Reset de la ventana flotante + copia de las variables de tema actuales
       // para que el MiniTimer herede los colores (incluido el modo oscuro) y su
       // contenido escale al redimensionar la ventana. Se vuelve a copiar cada
-      // vez que cambian el tema o el equipo (ver el efecto de `pipWindow`).
+      // vez que cambia el tema (ver el efecto de `pipWindow`).
       const reset = pip.document.createElement('style');
       reset.textContent = 'html, body { margin: 0; height: 100%; overflow: hidden; }';
       pip.document.head.appendChild(reset);
-      copyFontFaces(pip, 'Titillium');
       syncPipStyles(pip);
 
       // Icono y título propios. El documento de la ventana flotante nace en
@@ -422,22 +412,36 @@ export function TimerProvider({ children }: Props) {
   // evita que la ventana flotante se vuelva a renderizar solo porque cambió la
   // identidad de una función, y da a los consumidores del contexto funciones
   // que no cambian.
-  const handlersRef = useRef({ handleStart, handlePause, handleResume, handleStop, openPiP });
+  const handlersRef = useRef({ handleStart, handlePause, handleResume, handleStop, handleSkipBreak, openPiP });
   useEffect(() => {
-    handlersRef.current = { handleStart, handlePause, handleResume, handleStop, openPiP };
+    handlersRef.current = { handleStart, handlePause, handleResume, handleStop, handleSkipBreak, openPiP };
   });
   const stable = useRef({
     start: () => handlersRef.current.handleStart(),
     pause: () => handlersRef.current.handlePause(),
     resume: () => handlersRef.current.handleResume(),
     stop: () => handlersRef.current.handleStop(),
+    skipBreak: () => handlersRef.current.handleSkipBreak(),
     openPiP: () => handlersRef.current.openPiP(),
   }).current;
 
+  const awaitingBreak =
+    state.mode === 'pomodoro' && state.phase !== 'focus' && !state.isRunning;
+  const awaitingFocus =
+    state.mode === 'pomodoro' && state.phase === 'focus' && !state.isRunning && state.cyclesDone > 0;
+  const startLabel =
+    state.mode !== 'pomodoro'
+      ? 'Iniciar'
+      : awaitingBreak
+      ? 'Iniciar descanso'
+      : awaitingFocus
+      ? `Iniciar bloque ${state.cyclesDone + 1}`
+      : 'Iniciar';
+
   // El título de la ventana flotante (lo que se ve en la barra y en Alt+Tab).
   useEffect(() => {
-    if (pipWindow) pipWindow.document.title = `${formatDuration(secondsLeft)} · ${modeLabel} · StudyHub`;
-  }, [pipWindow, secondsLeft, modeLabel]);
+    if (pipWindow) pipWindow.document.title = `${formatDuration(secondsLeft)} · ${phaseLabel} · StudyHub`;
+  }, [pipWindow, secondsLeft, phaseLabel]);
 
   // El proveedor solo se desmonta al salir del área autenticada (cerrar
   // sesión): la ventana flotante se cierra para no dejar un reloj huérfano.
@@ -445,14 +449,14 @@ export function TimerProvider({ children }: Props) {
   useEffect(() => { pipWindowRef.current = pipWindow; }, [pipWindow]);
   useEffect(() => () => pipWindowRef.current?.close(), []);
 
-  // Con la ventana abierta, cambiar el tema o el equipo favorito recolorea
-  // <html> de la pestaña; la ventana es otro documento y hay que avisarle.
+  // Con la ventana abierta, cambiar el tema recolorea <html> de la pestaña; la
+  // ventana es otro documento y hay que avisarle.
   useEffect(() => {
     if (!pipWindow) return;
     const observer = new MutationObserver(() => syncPipStyles(pipWindow));
     observer.observe(document.documentElement, {
       attributes: true,
-      attributeFilter: ['data-theme', 'data-team', 'style'],
+      attributeFilter: ['data-theme', 'style'],
     });
     return () => observer.disconnect();
   }, [pipWindow]);
@@ -514,7 +518,7 @@ export function TimerProvider({ children }: Props) {
    * racha y la gráfica del día no se desplacen.
    */
   function resolveEnd(s: TimerState): { endAt: number; late: boolean } {
-    const endAt = Math.min(Date.now(), scheduledEnd(s));
+    const endAt = Math.min(Date.now(), scheduledEnd(s, pomodoroRef.current));
     return { endAt, late: Date.now() - endAt > LATE_THRESHOLD_MS };
   }
 
@@ -542,6 +546,10 @@ export function TimerProvider({ children }: Props) {
   function handleComplete() {
     const s = stateRef.current;
     if (!s.isRunning) return;
+    if (s.mode === 'pomodoro') {
+      handlePomodoroPhaseEnd(s);
+      return;
+    }
 
     const { endAt, late } = resolveEnd(s);
     // Primero se para el reloj y después se guarda: ver la regla de los
@@ -549,6 +557,55 @@ export function TimerProvider({ children }: Props) {
     commit(idleFrom(s));
     announceEnd(late, endAt, '¡Sesión completada! Tiempo de descansar.');
     if (!late) toast.success('¡Sesión completada!');
+    void saveSession(s, true, endAt).then((saved) => {
+      if (saved) setPendingRating(saved);
+    });
+  }
+
+  /**
+   * Fin de una fase del Pomodoro.
+   *
+   * Cada bloque de foco se guarda como su propia sesión: es tiempo realmente
+   * estudiado y tiene que contar aunque la tanda se abandone a la mitad. Los
+   * descansos no se guardan —no son estudio— y por eso tampoco preguntan qué
+   * tal fueron.
+   *
+   * Las fases no se encadenan solas: al terminar un bloque el reloj se detiene
+   * en el descanso que toca y el usuario elige si iniciarlo o saltarlo
+   * (`handleSkipBreak`); al terminar el descanso espera a que inicie el
+   * siguiente bloque. Encadenarlas arrancaba descansos y bloques que nadie
+   * estaba mirando.
+   */
+  function handlePomodoroPhaseEnd(s: TimerState) {
+    const { endAt, late } = resolveEnd(s);
+    const idle = {
+      isRunning: false,
+      isPaused: false,
+      startedAt: null,
+      pausedAt: null,
+      totalPausedMs: 0,
+      sessionId: null,
+    };
+
+    if (s.phase !== 'focus') {
+      commit({ ...s, ...idle, phase: 'focus' });
+      announceEnd(late, endAt, `Fin del descanso. Inicia el bloque ${s.cyclesDone + 1} cuando quieras.`);
+      if (!late) toast.info('Fin del descanso');
+      return;
+    }
+
+    const cyclesDone = s.cyclesDone + 1;
+    const longBreak = cyclesDone % pomodoroRef.current.cyclesBeforeLongBreak === 0;
+
+    commit({ ...s, ...idle, phase: longBreak ? 'long_break' : 'break', cyclesDone });
+    announceEnd(
+      late,
+      endAt,
+      longBreak
+        ? '¡Tanda completada! Puedes iniciar el descanso largo o seguir con otro bloque.'
+        : `Bloque ${cyclesDone} completado. Inicia el descanso o pasa al siguiente bloque.`
+    );
+    if (!late) toast.success(longBreak ? '¡Tanda completada!' : `Bloque ${cyclesDone} completado`);
     void saveSession(s, true, endAt).then((saved) => {
       if (saved) setPendingRating(saved);
     });
@@ -565,12 +622,14 @@ export function TimerProvider({ children }: Props) {
     endAt: number = Date.now()
   ): Promise<StudySession | null> {
     const isCountdown = s.mode !== 'stopwatch';
-    const planned = s.durationMinutes;
+    const planned = phaseMinutes(s, pomodoroRef.current);
     // Tiempo realmente estudiado. En el cronómetro no hay duración planeada,
     // así que se usa el tiempo transcurrido directamente.
     const actual = Math.max(
       0,
-      isCountdown ? planned * 60 - computeSecondsLeft(s) : computeElapsedSeconds(s)
+      isCountdown
+        ? planned * 60 - computeSecondsLeft(s, pomodoroRef.current)
+        : computeElapsedSeconds(s)
     );
     try {
       // Por Server Action: SessionModel valida el rango de la duración planeada
@@ -583,6 +642,10 @@ export function TimerProvider({ children }: Props) {
         duration_minutes: isCountdown ? planned : null,
         actual_duration_seconds: actual,
         mode: s.mode,
+        // El bloque en curso solo suma si llegó al final: detener a la mitad
+        // guarda el tiempo estudiado, no un pomodoro completado.
+        pomodoro_cycles_completed:
+          s.mode === 'pomodoro' ? s.cyclesDone + (completed ? 1 : 0) : 0,
         started_at: new Date(s.startedAt!).toISOString(),
         completed_at: completed ? new Date(endAt).toISOString() : null,
       });
@@ -602,50 +665,28 @@ export function TimerProvider({ children }: Props) {
     }
   }
 
-  /**
-   * Guarda el bloque de Pomodoro que estaba en marcha al retirarse el modo.
-   *
-   * Va como sesión de cronómetro: el modo `pomodoro` ya no admite sesiones
-   * nuevas y la duración planeada del bloque no estaba en el estado guardado,
-   * así que se registra solo el tiempo real (con tope, ver lib/timer.ts) y una
-   * nota que lo distingue en el historial. Reutiliza el `sessionId` del
-   * bloque: si dos pestañas lo cargan a la vez, el servidor no lo duplica.
-   */
-  async function saveLegacyBlock(block: LegacyFocusBlock) {
-    try {
-      const result = await createSessionAction({
-        id: block.sessionId ?? undefined,
-        category_id: block.categoryId,
-        task_id: block.taskId,
-        duration_minutes: null,
-        actual_duration_seconds: block.elapsedSeconds,
-        mode: 'stopwatch',
-        started_at: new Date(block.startedAt).toISOString(),
-        completed_at: new Date(block.endAt).toISOString(),
-        notes: LEGACY_FOCUS_NOTE,
-      });
-      if (!result.ok) {
-        toast.error(result.error);
-        return;
-      }
-      listenersRef.current.forEach((listener) => listener(result.data));
-      toast.info(
-        `El modo Pomodoro ya no está disponible. Guardamos tu bloque en curso (${Math.max(
-          1,
-          Math.round(block.elapsedSeconds / 60)
-        )} min) como sesión de cronómetro.`,
-        { id: 'timer-legacy-pomodoro' }
-      );
-    } catch {
-      toast.error('No se pudo guardar el bloque de Pomodoro en curso. Revisa tu conexión.');
-    }
-  }
-
   function handleStart() {
     const s = stateRef.current;
     if (s.isRunning) return;
     commit({
       ...s,
+      isRunning: true,
+      isPaused: false,
+      startedAt: Date.now(),
+      pausedAt: null,
+      totalPausedMs: 0,
+      sessionId: newSessionId(),
+    });
+    requestNotificationPermission();
+  }
+
+  /** Pasa directamente del final de un bloque al siguiente, sin descanso. */
+  function handleSkipBreak() {
+    const s = stateRef.current;
+    if (s.isRunning) return;
+    commit({
+      ...s,
+      phase: 'focus',
       isRunning: true,
       isPaused: false,
       startedAt: Date.now(),
@@ -677,20 +718,27 @@ export function TimerProvider({ children }: Props) {
 
   function handleStop() {
     const s = stateRef.current;
+    const awaiting = s.mode === 'pomodoro' && (s.phase !== 'focus' || s.cyclesDone > 0);
     // Nada que detener: el reloj ya está en reposo (p. ej. clics repetidos).
-    if (!s.isRunning) return;
+    if (!s.isRunning && !awaiting) return;
 
     // Primero se para el reloj, en el acto; el guardado va después y en
     // segundo plano. Un clic repetido llega ya con el reloj en reposo y sale
     // por la guarda de arriba.
     commit(idleFrom(s));
-    toast.info('Sesión detenida');
-    if (s.startedAt) void saveSession(s, false);
+    toast.info(s.startedAt ? 'Sesión detenida' : 'Tanda reiniciada');
+
+    // Detener durante un descanso no guarda nada: un descanso no es estudio, y
+    // registrarlo inflaría el tiempo del día con minutos que nadie estudió.
+    const isBreak = s.mode === 'pomodoro' && s.phase !== 'focus';
+    if (s.startedAt && !isBreak) void saveSession(s, false);
   }
 
   const changeMode = useCallback((mode: TimerMode) => {
     if (stateRef.current.isRunning) return;
-    setState((prev) => ({ ...prev, mode }));
+    // Cambiar de modo reinicia la tanda: los bloques completados pertenecen al
+    // ciclo que se abandona.
+    setState((prev) => ({ ...prev, mode, phase: 'focus', cyclesDone: 0 }));
   }, [setState]);
 
   const onSessionSaved = useCallback((listener: SavedListener) => {
@@ -699,7 +747,7 @@ export function TimerProvider({ children }: Props) {
     return () => { listeners.delete(listener); };
   }, []);
 
-  const totalDuration = state.durationMinutes * 60;
+  const totalDuration = phaseMinutes(state, pomodoro) * 60;
   const pipOpen = pipWindow !== null;
 
   const value = useMemo<TimerContextValue>(
@@ -707,7 +755,12 @@ export function TimerProvider({ children }: Props) {
       state,
       setState,
       totalDuration,
-      modeLabel,
+      phaseLabel,
+      awaitingBreak,
+      awaitingFocus,
+      startLabel,
+      pomodoro,
+      setPomodoro,
       pendingRating,
       setPendingRating,
       pipOpen,
@@ -719,7 +772,11 @@ export function TimerProvider({ children }: Props) {
       state,
       setState,
       totalDuration,
-      modeLabel,
+      phaseLabel,
+      awaitingBreak,
+      awaitingFocus,
+      startLabel,
+      pomodoro,
       pendingRating,
       pipOpen,
       stable,
@@ -742,13 +799,18 @@ export function TimerProvider({ children }: Props) {
           createPortal(
             <MiniTimer
               secondsLeft={secondsLeft}
-              modeLabel={modeLabel}
+              phaseLabel={phaseLabel}
               isRunning={state.isRunning}
               isPaused={state.isPaused}
+              isRest={state.mode === 'pomodoro' && state.phase !== 'focus'}
+              awaitingBreak={awaitingBreak}
+              awaitingFocus={awaitingFocus}
               onPause={stable.pause}
               onResume={stable.resume}
               onStop={stable.stop}
               onStart={stable.start}
+              onSkip={stable.skipBreak}
+              startLabel={startLabel}
             />,
             pipWindow.document.body
           )}

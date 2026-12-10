@@ -50,7 +50,7 @@ function Footer({ onCancel, onSave, disabled }: { onCancel: () => void; onSave: 
         type="button"
         onClick={onSave}
         disabled={disabled}
-        className="h-10 px-4 rounded-lg text-sm font-semibold bg-[var(--color-primary)] text-[var(--color-on-primary)] font-display hover:bg-[var(--color-primary-dark)] disabled:opacity-50"
+        className="h-10 px-4 rounded-lg text-sm font-semibold bg-[var(--color-primary)] text-[var(--color-on-primary)] hover:bg-[var(--color-primary-dark)] disabled:opacity-50"
       >
         Guardar
       </button>

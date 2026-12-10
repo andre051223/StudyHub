@@ -23,7 +23,7 @@ import { NotesMockup, KanbanMockup, TimerMockup } from '@/components/landing/moc
 
 export default function LandingPage() {
   return (
-    <div className="brand-default min-h-screen bg-[var(--color-bg)] flex flex-col">
+    <div className="min-h-screen bg-[var(--color-bg)] flex flex-col">
       {/* Navbar */}
       <header className="border-b border-[var(--color-gray-border)] px-6 py-4 flex items-center justify-between">
         <div className="flex items-center gap-2">

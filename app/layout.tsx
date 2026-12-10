@@ -1,24 +1,13 @@
 import type { Metadata } from 'next';
-import { Caveat, Roboto, Titillium_Web } from 'next/font/google';
+import { Caveat, Roboto } from 'next/font/google';
 import { Toaster } from 'sonner';
 import { ServiceWorkerRegistrar } from '@/components/shared/ServiceWorkerRegistrar';
-import { F1_TEAM_SLUGS, TEAM_STORAGE_KEY, teamAccentCss } from '@/lib/f1/teams';
 import './globals.css';
 
 const roboto = Roboto({
   variable: '--font-roboto',
   subsets: ['latin'],
   weight: ['300', '400', '500', '700'],
-});
-
-// Tipografía técnica de los rótulos (títulos, etiquetas, cifras grandes y el
-// número del avatar), inspirada en la de las transmisiones de F1. El cuerpo
-// sigue en Roboto. Sin cursivas reales: el peso 900 no las tiene, así que la
-// inclinación de los rótulos se hace con `skew` (ver globals.css).
-const titillium = Titillium_Web({
-  variable: '--font-titillium',
-  subsets: ['latin'],
-  weight: ['400', '600', '700', '900'],
 });
 
 // Letra manuscrita del editor de páginas. Sin precarga: el navegador solo la
@@ -36,10 +25,8 @@ export const metadata: Metadata = {
 };
 
 // Se ejecuta antes del primer render para evitar el "flash" de tema incorrecto
-// (FOUC), de barra lateral con el ancho equivocado y de acento verde antes del
-// color del equipo. Las mismas claves y valores que usan
-// hooks/useHtmlPreference.ts y components/f1/TeamThemeSync.tsx; la lista de
-// equipos se genera desde lib/f1/teams.ts, no se copia a mano.
+// (FOUC) y de barra lateral con el ancho equivocado. Las mismas claves y
+// valores que usa hooks/useHtmlPreference.ts.
 const themeInitScript = `
 (function () {
   var root = document.documentElement;
@@ -56,8 +43,8 @@ const themeInitScript = `
     root.dataset.sidebar = 'expanded';
   }
   try {
-    var team = localStorage.getItem('${TEAM_STORAGE_KEY}');
-    if (${JSON.stringify(F1_TEAM_SLUGS)}.indexOf(team) !== -1) root.dataset.team = team;
+    // Clave de una versión anterior (equipo favorito), ya sin uso.
+    localStorage.removeItem('studyhub_team');
   } catch (e) {}
 })();
 `;
@@ -66,11 +53,9 @@ export default function RootLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="es" className={`${roboto.variable} ${titillium.variable} ${caveat.variable} h-full`} suppressHydrationWarning>
+    <html lang="es" className={`${roboto.variable} ${caveat.variable} h-full`} suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
-        {/* Acento de cada equipo según data-team (ver lib/f1/teams.ts). */}
-        <style dangerouslySetInnerHTML={{ __html: teamAccentCss() }} />
       </head>
       <body className="h-full antialiased">
         {children}

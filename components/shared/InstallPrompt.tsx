@@ -87,7 +87,7 @@ export function InstallPrompt() {
           <div className="mt-3 flex gap-2">
             <button
               onClick={install}
-              className="rounded-lg bg-[var(--color-primary)] px-3 py-1.5 text-sm font-semibold text-[var(--color-on-primary)] font-display transition-colors hover:bg-[var(--color-primary-dark)]"
+              className="rounded-lg bg-[var(--color-primary)] px-3 py-1.5 text-sm font-semibold text-[var(--color-on-primary)] transition-colors hover:bg-[var(--color-primary-dark)]"
             >
               Instalar
             </button>

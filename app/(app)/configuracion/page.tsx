@@ -3,7 +3,7 @@ import { CategoryModel } from '@/lib/models';
 import { SettingsClient } from '@/components/settings/SettingsClient';
 
 /**
- * Configuración: apariencia, categorías, metas de estudio y sonido.
+ * Configuración: apariencia, categorías, metas de estudio, Pomodoro y sonido.
  *
  * Reúne lo que antes estaba repartido entre /categories (que ahora redirige
  * aquí, a #categorias) y la pestaña «Metas» de /timer, que sigue mostrando el
@@ -26,7 +26,7 @@ export default async function ConfiguracionPage() {
     <main className="max-w-3xl mx-auto px-4 sm:px-6 py-8">
       <h1 className="heading-page text-[var(--color-text)] mb-2">Configuración</h1>
       <p className="text-[var(--color-text-soft)] text-sm mb-6">
-        Ajusta la apariencia, tus categorías, tus metas de estudio y los avisos de Tiempo de estudio.
+        Ajusta la apariencia, tus categorías, tus metas de estudio, el Pomodoro y los avisos de Tiempo de estudio.
       </p>
       <SettingsClient
         categories={categories}
