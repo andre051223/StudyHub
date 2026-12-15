@@ -108,6 +108,9 @@ export function RibbonPopover({ label, trigger, children, active, width = 240, b
     }
     function onKey(e: KeyboardEvent) {
       if (e.key === 'Escape') {
+        // Con un menú abierto dentro de este (los colores en «Formas»), Esc
+        // cierra solo el de dentro.
+        if (menuRef.current?.querySelector('[role="dialog"]')) return;
         setOpen(false);
         buttonRef.current?.focus();
       }

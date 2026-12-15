@@ -23,6 +23,7 @@ import {
   normalizeRotation,
   objectBounds,
   objectCenter,
+  objectAtPoint,
   objectHitTest,
   objectInLasso,
   resizeObject,
@@ -295,6 +296,74 @@ describe('reconocimiento de formas', () => {
     expect(recognizeShape(path([[0, 0], [100, 100], [200, 0], [300, 100]]))).toBeNull(); // zigzag abierto
     expect(recognizeShape(path([[0, 0], [5, 5], [10, 0]]))).toBeNull(); // demasiado pequeño
     expect(recognizeShape(flattenTriples([[0, 0, 0.5]]))).toBeNull();
+  });
+});
+
+describe('color de las formas nuevas', () => {
+  const box = { x: 0, y: 0, width: 100, height: 60 };
+  const dataOf = (o: CanvasObject | null) => {
+    if (o?.type !== 'shape') throw new Error('se esperaba una forma');
+    return o.data;
+  };
+
+  it('nace con el borde y el relleno elegidos, y el texto del color del borde', () => {
+    const d = dataOf(createShape('rect', box, { stroke: '#dc2626', fill: '#facc15' }));
+    expect(d).toMatchObject({ stroke: '#dc2626', fill: '#facc15', textColor: '#dc2626' });
+  });
+
+  it('respeta un color de texto propio', () => {
+    expect(dataOf(createShape('rect', box, { stroke: '#dc2626', textColor: '#2563eb' })).textColor).toBe('#2563eb');
+  });
+
+  it('sin estilo, usa los valores por defecto', () => {
+    expect(dataOf(createShape('rect', box))).toMatchObject({ stroke: '#1a1a1a', fill: null, textColor: '#1a1a1a' });
+  });
+
+  it('un color no válido vuelve al valor por defecto', () => {
+    const bad = { kind: 'rect', stroke: 'red', fill: '#12', textColor: 7 };
+    expect(dataOf(normalizeObject({ ...rect(), data: bad }))).toMatchObject({ stroke: '#1a1a1a', fill: null, textColor: '#1a1a1a' });
+    // El texto sin color válido toma el del borde.
+    expect(dataOf(normalizeObject({ ...rect(), data: { ...bad, stroke: '#dc2626' } })).textColor).toBe('#dc2626');
+  });
+});
+
+describe('objectAtPoint (toque en «Solo dibujo»)', () => {
+  const shape = (id: string, x: number, size: number, style = {}): CanvasObject =>
+    ({ ...createShape('rect', { x, y: x, width: size, height: size }, style), id }) as CanvasObject;
+  const idAt = (list: CanvasObject[], x: number, y: number) => objectAtPoint(list, x, y, 8)?.id ?? null;
+
+  it('encuentra la forma por su borde y por dentro, aunque no tenga relleno', () => {
+    expect(idAt([shape('a', 100, 200)], 100, 200)).toBe('a');
+    expect(idAt([shape('a', 100, 200)], 200, 200)).toBe('a');
+  });
+
+  it('en el papel vacío no hay nada', () => {
+    expect(idAt([shape('a', 100, 200)], 400, 400)).toBeNull();
+    expect(idAt([], 10, 10)).toBeNull();
+  });
+
+  it('con dos superpuestas manda la de arriba', () => {
+    const fill = { fill: '#facc15' };
+    expect(idAt([shape('abajo', 100, 200, fill), shape('arriba', 150, 200, fill)], 200, 200)).toBe('arriba');
+  });
+
+  it('un recuadro vacío no tapa lo que contiene', () => {
+    const big = shape('marco', 0, 500);
+    expect(idAt([shape('rellena', 100, 100, { fill: '#facc15' }), big], 150, 150)).toBe('rellena');
+    expect(idAt([shape('vacía', 100, 100), big], 150, 150)).toBe('vacía');
+    expect(idAt([shape('vacía', 100, 100), big], 400, 400)).toBe('marco');
+  });
+
+  it('una línea se toca cerca del trazo', () => {
+    const line = { ...createShape('line', { x: 0, y: 50, width: 100, height: 0 }), id: 'l' } as CanvasObject;
+    expect(idAt([line], 50, 55)).toBe('l');
+    expect(idAt([line], 50, 80)).toBeNull();
+  });
+
+  it('gráficas e imágenes, por su caja y con la rotación', () => {
+    const chart = { ...createChart({ x: 300, y: 300 }), id: 'g' } as CanvasObject; // 480 × 320
+    expect(idAt([chart], 520, 300)).toBe('g');
+    expect(idAt([{ ...chart, rotation: 90 } as CanvasObject], 520, 300)).toBeNull();
   });
 });
 

@@ -200,6 +200,42 @@ export function eraseObjects(objects: CanvasObject[], x: number, y: number, radi
   return next.length === objects.length ? { objects, changed: false } : { objects: next, changed: true };
 }
 
+/** Punto dentro de la caja del objeto, con su rotación y un margen. */
+function inObjectBox(o: CanvasObject, x: number, y: number, margin: number): boolean {
+  const p = rotatePoint({ x, y }, objectCenter(o), -o.rotation);
+  return p.x >= o.x - margin && p.x <= o.x + o.width + margin && p.y >= o.y - margin && p.y <= o.y + o.height + margin;
+}
+
+/** Punto dentro del contorno de una forma cerrada, tenga relleno o no. */
+function inShape(o: CanvasObject, x: number, y: number): boolean {
+  if (o.type !== 'shape') return false;
+  const outline = shapeOutline(o.data.kind, o.width, o.height);
+  if (outline.length <= 2) return false;
+  const p = rotatePoint({ x, y }, objectCenter(o), -o.rotation);
+  return pointInPolygon(p.x - o.x, p.y - o.y, outline.flat());
+}
+
+/**
+ * Objeto que se selecciona al tocar (x, y) en «Solo dibujo». Manda el de más
+ * arriba cuyo borde, relleno, texto o caja (gráficas e imágenes) se toca. Si
+ * no hay ninguno, vale el interior de una forma sin relleno —acertar con el
+ * dedo a un borde de 2 px es difícil—: la más pequeña, para que un recuadro
+ * grande no tape a los que contiene.
+ */
+export function objectAtPoint(objects: CanvasObject[], x: number, y: number, radius: number): CanvasObject | null {
+  for (let i = objects.length - 1; i >= 0; i--) {
+    const o = objects[i];
+    if (o.type !== 'shape') {
+      if (inObjectBox(o, x, y, 0)) return o;
+    } else if (objectHitTest(o, x, y, radius) || (o.data.text !== '' && inShape(o, x, y))) return o;
+  }
+  let best: CanvasObject | null = null;
+  for (const o of objects) {
+    if (inShape(o, x, y) && (!best || o.width * o.height <= best.width * best.height)) best = o;
+  }
+  return best;
+}
+
 /** El lazo selecciona un objeto si encierra su centro. */
 export function objectInLasso(o: CanvasObject, polygon: number[]): boolean {
   if (polygon.length < 6) return false;

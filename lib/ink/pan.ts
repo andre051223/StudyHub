@@ -27,6 +27,8 @@ export interface Velocity {
 
 /** Recorrido (px) a partir del cual un toque deja de ser toque y desplaza. */
 export const PAN_SLOP_PX = 6;
+/** Un dedo apoyado más que esto no es un toque (una mano en reposo, p. ej.). */
+export const TAP_MAX_MS = 400;
 /** Solo cuentan para la velocidad final las muestras de estos últimos ms. */
 const VELOCITY_WINDOW_MS = 100;
 /** Si el dedo se quedó quieto más que esto antes de soltar, no hay inercia. */
@@ -39,6 +41,11 @@ export const MIN_SPEED = 0.02;
 const FRICTION_PER_FRAME = 0.95;
 
 const STOPPED: Velocity = { vx: 0, vy: 0 };
+
+/** ¿Fue un toque corto y sin moverse? `distance` en px de pantalla, `ms` apoyado. */
+export function isTap(distance: number, ms: number): boolean {
+  return distance < PAN_SLOP_PX && ms >= 0 && ms <= TAP_MAX_MS;
+}
 
 /** Apunta una muestra y descarta las que ya no cuentan para la velocidad. */
 export function pushSample(samples: PanSample[], sample: PanSample): void {

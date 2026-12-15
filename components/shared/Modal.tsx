@@ -35,6 +35,8 @@ interface Props {
   description?: string;
   /** A false, Esc y el clic fuera no cierran (p. ej. mientras se guarda). */
   dismissable?: boolean;
+  /** A false, el clic fuera no cierra, pero Esc y la X sí (p. ej. la pausa activa). */
+  closeOnBackdrop?: boolean;
 }
 
 export function Modal({
@@ -45,6 +47,7 @@ export function Modal({
   children,
   description,
   dismissable = true,
+  closeOnBackdrop = true,
 }: Props) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const restoreFocusTo = useRef<HTMLElement | null>(null);
@@ -96,7 +99,7 @@ export function Modal({
         pressStartedOnBackdrop.current = e.target === e.currentTarget;
       }}
       onClick={(e) => {
-        if (e.target === e.currentTarget && pressStartedOnBackdrop.current) requestClose();
+        if (closeOnBackdrop && e.target === e.currentTarget && pressStartedOnBackdrop.current) requestClose();
       }}
       // `m-auto` es obligatorio: el preflight de Tailwind pone `margin: 0` a
       // todos los elementos y se lleva por delante el centrado que el

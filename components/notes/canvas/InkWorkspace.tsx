@@ -18,7 +18,7 @@ import { NotePage, type NotePageHandle } from './NotePage';
 import { PenToolbar } from './PenToolbar';
 import { PaperMenu } from './PaperMenu';
 import { PageSizeMenu } from './PageSizeMenu';
-import { clampPageZoom, MAX_PAGE_ZOOM, MIN_PAGE_ZOOM, useInkSettings } from './useInkSettings';
+import { clampPageZoom, MAX_PAGE_ZOOM, MIN_PAGE_ZOOM, useInkSettings, type ShapeStyle } from './useInkSettings';
 import { TEXT_COLUMN_WIDTH } from '@/lib/ink/points';
 import { useCanvasPersistence, type CanvasDoc, type SaveStatus } from './useCanvasPersistence';
 import { InputModeSelector } from './InputModeSelector';
@@ -179,7 +179,9 @@ export default function InkWorkspace({
   /** Pestaña a la que se vuelve al deseleccionar el objeto. */
   const [returnTab, setReturnTab] = useState<string>(textTabs[0]?.id ?? DRAW_TAB);
 
-  const selectedObject = inputMode !== 'draw' ? (doc.objects.find((o) => o.id === selectedObjectId) ?? null) : null;
+  // En todos los modos: en «Solo dibujo» se selecciona tocando con el dedo o
+  // con el lazo (NotePage).
+  const selectedObject = doc.objects.find((o) => o.id === selectedObjectId) ?? null;
   const dataEditorObject = doc.objects.find((o) => o.id === dataEditorId) ?? null;
 
   useEffect(() => onStatusChange(status), [status, onStatusChange]);
@@ -353,7 +355,7 @@ export default function InkWorkspace({
   const allTextTabs = objectTab ? [...textTabs, objectTab] : textTabs;
   // Una pestaña contextual desaparece al salir de su contexto (el cursor deja
   // la tabla, se deselecciona el objeto): entonces se vuelve a la anterior.
-  const fallbackTab = allTextTabs.some((t) => t.id === returnTab) ? returnTab : (textTabs[0]?.id ?? DRAW_TAB);
+  const fallbackTab = returnTab === DRAW_TAB || allTextTabs.some((t) => t.id === returnTab) ? returnTab : (textTabs[0]?.id ?? DRAW_TAB);
   const tab = selectedTab === DRAW_TAB || allTextTabs.some((t) => t.id === selectedTab) ? selectedTab : fallbackTab;
   const activeTextTab = allTextTabs.find((t) => t.id === tab);
 
@@ -378,7 +380,6 @@ export default function InkWorkspace({
         if (document.activeElement instanceof HTMLElement && document.activeElement.closest('.ProseMirror')) {
           document.activeElement.blur();
         }
-        setSelectedObjectId(null);
       }
     },
     [update]
@@ -428,8 +429,10 @@ export default function InkWorkspace({
     (id: string) => {
       commit({ ...doc, objects: doc.objects.filter((o) => o.id !== id) });
       selectObject(null);
+      // Si venía del lazo, su caja no debe quedarse apuntando a lo borrado.
+      if (selection.has(id)) setSelection(new Set());
     },
-    [commit, doc, selectObject]
+    [commit, doc, selectObject, selection]
   );
 
   const duplicateObject = useCallback(
@@ -438,8 +441,10 @@ export default function InkWorkspace({
       commit({ ...doc, objects: [...doc.objects, copy] });
       growPage(objectBounds(copy));
       selectObject(copy.id);
+      // Si venía del lazo, su caja pasa a la copia, que es la que se edita.
+      if (selection.has(o.id)) setSelection(new Set([copy.id]));
     },
-    [commit, doc, growPage, selectObject]
+    [commit, doc, growPage, selectObject, selection]
   );
 
   function arrangeObject(o: CanvasObject, where: 'front' | 'back') {
@@ -717,6 +722,10 @@ export default function InkWorkspace({
   const [first, ...rest] = allTextTabs;
   const tabs = first ? [first, drawTab, ...rest] : [drawTab];
 
+  // Lo elegido en «Insertar › Formas» o en la pestaña «Forma» se recuerda
+  // para las formas siguientes.
+  const rememberShapeStyle = (style: Partial<ShapeStyle>) => update((s) => ({ shapeStyle: { ...s.shapeStyle, ...style } }));
+
   let panel: React.ReactNode;
   if (!activeTextTab) {
     panel = (
@@ -742,7 +751,7 @@ export default function InkWorkspace({
         onArrange={(where) => arrangeObject(selectedObject, where)}
         onEditData={() => setDataEditorId(selectedObject.id)}
         onEditText={() => setEditingTextId(selectedObject.id)}
-        onStyleUsed={(style) => update((s) => ({ shapeStyle: { ...s.shapeStyle, ...style } }))}
+        onStyleUsed={rememberShapeStyle}
       />
     );
   } else if (activeTextTab.id === INSERT_TAB) {
@@ -754,6 +763,9 @@ export default function InkWorkspace({
             setPlacing(kind);
             if (kind) selectObject(null);
           }}
+          shapeStyle={settings.shapeStyle}
+          onShapeStyle={rememberShapeStyle}
+          paperColor={settings.paperColor}
           onInsertChart={() => insertObject(createChart(center()), true)}
           onInsertCartesian={(withFunction) => insertObject(createCartesian(center(), withFunction), withFunction)}
         />

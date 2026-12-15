@@ -105,14 +105,6 @@ select option {
   min-height: 400px;
 }
 
-.ProseMirror p.is-editor-empty:first-child::before {
-  content: attr(data-placeholder);
-  float: left;
-  color: var(--color-gray-mid);
-  pointer-events: none;
-  height: 0;
-}
-
 .ProseMirror ul[data-type="taskList"] {
   list-style: none;
   padding: 0;
@@ -216,11 +208,6 @@ select option {
 .note-page .ProseMirror ul[data-type="taskList"] li > label {
   margin-top: 0;
   line-height: var(--paper-line);
-}
-
-.note-page .ProseMirror p.is-editor-empty:first-child::before {
-  color: currentColor;
-  opacity: 0.4;
 }
 
 /* ── Formato de texto (Fase 5) ─────────────────────────────────────────

@@ -1,11 +1,26 @@
 import { describe, expect, it } from 'vitest';
-import { clamp, MAX_SPEED, momentumStep, pushSample, releaseVelocity, type PanSample } from './pan';
+import { clamp, isTap, MAX_SPEED, momentumStep, PAN_SLOP_PX, pushSample, releaseVelocity, TAP_MAX_MS, type PanSample } from './pan';
 
 function samples(points: [t: number, x: number, y: number][]): PanSample[] {
   const out: PanSample[] = [];
   for (const [t, x, y] of points) pushSample(out, { t, x, y });
   return out;
 }
+
+describe('isTap', () => {
+  it('un toque corto y quieto es un toque', () => {
+    expect(isTap(0, 80)).toBe(true);
+    expect(isTap(PAN_SLOP_PX - 1, TAP_MAX_MS)).toBe(true);
+  });
+
+  it('si el dedo se mueve, desplaza la hoja', () => {
+    expect(isTap(PAN_SLOP_PX, 80)).toBe(false);
+  });
+
+  it('un contacto largo no es un toque', () => {
+    expect(isTap(0, TAP_MAX_MS + 1)).toBe(false);
+  });
+});
 
 describe('releaseVelocity', () => {
   it('el scroll va en sentido contrario al dedo', () => {

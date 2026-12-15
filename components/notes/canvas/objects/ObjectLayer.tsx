@@ -81,7 +81,8 @@ export function objectLabel(o: CanvasObject): string {
  * Capa de objetos de la página (formas y gráficas), entre el texto y la
  * tinta. En modo texto los objetos se seleccionan, mueven, redimensionan y
  * giran con controladores (lápiz, ratón o dedo); en modo dibujo no capturan
- * nada y se dibuja encima, y el lazo los selecciona junto con la tinta.
+ * nada y se dibuja encima: los selecciona un toque con el dedo o el lazo (lo
+ * resuelve NotePage) y aquí solo se marca su contorno.
  *
  * Mientras se arrastra, el cambio vive en `draft` y solo se confirma al
  * soltar: así cada gesto es un único paso de deshacer.
@@ -379,6 +380,27 @@ export function ObjectLayer({
             </>
           )}
         </div>
+      )}
+
+      {/* «Solo dibujo»: el seleccionado solo se señala, sin controladores que
+          capturen el lápiz o el dedo. Las líneas tienen alto 0: el marco va
+          un poco por fuera. */}
+      {mode === 'draw' && selected && !placing && !editingTextId && (
+        <span
+          aria-hidden
+          data-object-outline
+          className="absolute border-[var(--color-primary)] border-dashed rounded-sm"
+          style={{
+            left: selected.x - 8 / scale,
+            top: selected.y - 8 / scale,
+            width: selected.width + 16 / scale,
+            height: selected.height + 16 / scale,
+            borderWidth: 2 / scale,
+            transform: selected.rotation ? `rotate(${selected.rotation}deg)` : undefined,
+            transformOrigin: '50% 50%',
+            pointerEvents: 'none',
+          }}
+        />
       )}
 
       {/* Colocación de una forma nueva: arrastrar para dibujarla. */}

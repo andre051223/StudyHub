@@ -4,7 +4,7 @@ import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState 
 import { Copy, Shapes, Trash2, X } from 'lucide-react';
 import type { CanvasObject, InkStroke, PaperType, ShapeData, ShapeKind } from '@/lib/types';
 import { createShape, SHAPE_LABELS } from '@/lib/canvas/objects';
-import { eraseObjects, lineFromEndpoints as lineBox, objectBounds, objectInLasso, scaleObject, translateObject } from '@/lib/canvas/transform';
+import { eraseObjects, lineFromEndpoints as lineBox, objectAtPoint, objectBounds, objectInLasso, scaleObject, translateObject } from '@/lib/canvas/transform';
 import { recognizeShape, type RecognizedShape } from '@/lib/ink/recognize';
 import { ObjectLayer } from './objects/ObjectLayer';
 import { TEXT_COLUMN_WIDTH, clampPressure, flattenTriples, type Triple } from '@/lib/ink/points';
@@ -13,7 +13,7 @@ import { eraseArea, eraseWholeStrokes } from '@/lib/ink/eraser';
 import { finalizeStroke } from '@/lib/ink/simplify';
 import { isInkTool, type DrawTool } from '@/lib/ink/tools';
 import { pageTouchAction, routePointer, type InputMode } from '@/lib/ink/input';
-import { clamp, momentumStep, PAN_SLOP_PX, pushSample, releaseVelocity, type PanSample, type Velocity } from '@/lib/ink/pan';
+import { clamp, isTap, momentumStep, PAN_SLOP_PX, pushSample, releaseVelocity, type PanSample, type Velocity } from '@/lib/ink/pan';
 import { newInkId } from '@/lib/ink/ids';
 import type { ReachBox } from '@/lib/ink/page';
 import { MARGIN_X, PAPER_PALETTE, paperBackground } from '../paper';
@@ -93,6 +93,9 @@ const HOLD_TOLERANCE = 3;
  */
 const PALM_WINDOW_MS = 400;
 
+/** Margen (px de pantalla) alrededor del borde de una forma al tocarla. */
+const TAP_RADIUS_PX = 14;
+
 /** Relleno horizontal del envoltorio de la hoja (px-2), en px de pantalla. */
 const OUTER_PADDING_X = 8;
 /** Alto mínimo de la franja del título, en unidades lógicas. */
@@ -136,6 +139,8 @@ interface Pan {
   pointerId: number;
   startX: number;
   startY: number;
+  /** `timeStamp` al apoyar el dedo. */
+  startAt: number;
   lastX: number;
   lastY: number;
   /** Posición del scroll con decimales: scrollLeft/scrollTop redondean. */
@@ -656,6 +661,7 @@ export function NotePage({
       pointerId: e.pointerId,
       startX: e.clientX,
       startY: e.clientY,
+      startAt: e.timeStamp,
       lastX: e.clientX,
       lastY: e.clientY,
       left: el.scrollLeft,
@@ -917,12 +923,15 @@ export function NotePage({
       return;
     }
 
-    if (m !== 'draw' && route !== 'object') {
+    if (route !== 'object') {
       // Tocar fuera de los objetos (o escribir encima con el lápiz) los
       // deselecciona. Si se estaba escribiendo en una forma, primero se
       // confirma su texto (blur síncrono).
       if (editingTextId && document.activeElement instanceof HTMLElement) document.activeElement.blur();
-      onSelectObject(null);
+      // En «Solo dibujo» se decide al soltar: el dedo puede estar
+      // desplazando la hoja (handleTap) y, con el lápiz, cambiar de pestaña a
+      // mitad del trazo movería la hoja (finishInteraction).
+      if (m !== 'draw') onSelectObject(null);
     }
 
     if (isTouch && (route === 'scroll' || route === 'text') && pageTouchAction(m) === 'none') {
@@ -1037,11 +1046,46 @@ export function NotePage({
     if (e.pointerType === 'pen') penNearAt.current = e.timeStamp;
     touches.current.delete(e.pointerId);
     panFingers.current.delete(e.pointerId);
-    if (pan.current?.pointerId === e.pointerId) endPan(e.type !== 'pointercancel', e.timeStamp);
+    if (pan.current?.pointerId === e.pointerId) {
+      const p = pan.current;
+      endPan(e.type !== 'pointercancel', e.timeStamp);
+      if (
+        e.type !== 'pointercancel' &&
+        latest.current.inputMode === 'draw' &&
+        !p.started &&
+        isTap(Math.hypot(e.clientX - p.startX, e.clientY - p.startY), e.timeStamp - p.startAt) &&
+        // El lápiz se acercó entretanto: era la palma.
+        e.timeStamp - penNearAt.current >= PALM_WINDOW_MS
+      ) {
+        handleTap(e.clientX, e.clientY);
+      }
+    }
 
     const act = interaction.current;
     if (!act || act.pointerId !== e.pointerId) return;
     finishInteraction(e.type === 'pointercancel');
+  }
+
+  /** Selección del lazo y, en «Solo dibujo», su pestaña si es un único objeto. */
+  function selectInk(ids: Set<string>) {
+    onSelectionChange(ids);
+    if (latest.current.inputMode !== 'draw') return;
+    const only = ids.size === 1 ? latest.current.doc.objects.find((o) => ids.has(o.id)) : undefined;
+    onSelectObject(only?.id ?? null);
+  }
+
+  /**
+   * Toque con el dedo en «Solo dibujo»: selecciona la forma, gráfica o imagen
+   * que hay debajo y abre su pestaña; en el papel vacío, deselecciona. Se
+   * resuelve aquí y no en ObjectLayer porque en este modo los objetos no
+   * reciben punteros: el dedo tiene que poder desplazar la hoja también
+   * encima de ellos, y solo al soltar se sabe que fue un toque.
+   */
+  function handleTap(clientX: number, clientY: number) {
+    const { x, y } = toLogical(clientX, clientY);
+    const hit = objectAtPoint(latest.current.doc.objects, x, y, TAP_RADIUS_PX / scaleRef.current);
+    onSelectionChange(new Set());
+    onSelectObject(hit?.id ?? null);
   }
 
   /**
@@ -1070,6 +1114,10 @@ export function NotePage({
 
     if (holdTimer.current) clearTimeout(holdTimer.current);
 
+    // Al dibujar o borrar en «Solo dibujo» se deselecciona el objeto, como en
+    // los demás modos, pero al terminar (ver handlePointerDownCapture).
+    if (latest.current.inputMode === 'draw' && (act.kind === 'ink' || act.kind === 'erase')) onSelectObject(null);
+
     if (act.kind === 'ink' && (!cancelled || act.points.length > 1)) {
       const points =
         s.ruler && act.points.length > 1
@@ -1090,11 +1138,19 @@ export function NotePage({
       if (act.changed) commit({ strokes: act.working, objects: act.workingObjects });
       setPreview(null);
     } else if (act.kind === 'lasso' && !cancelled) {
-      const ids = [
+      // «Solo dibujo»: tocar con el lazo un objeto (sin rodear nada) lo selecciona.
+      const [x0, y0] = act.polygon;
+      let reach = 0;
+      for (let i = 2; i < act.polygon.length; i += 2) reach = Math.max(reach, Math.hypot(act.polygon[i] - x0, act.polygon[i + 1] - y0));
+      const tapped =
+        latest.current.inputMode === 'draw' && reach * scaleRef.current < PAN_SLOP_PX
+          ? objectAtPoint(d.objects, x0, y0, TAP_RADIUS_PX / scaleRef.current)
+          : null;
+      const ids = tapped ? [tapped.id] : [
         ...d.strokes.filter((st) => strokeInLasso(st, act.polygon)).map((st) => st.id),
         ...d.objects.filter((o) => objectInLasso(o, act.polygon)).map((o) => o.id),
       ];
-      onSelectionChange(new Set(ids));
+      selectInk(new Set(ids));
     } else if ((act.kind === 'move' || act.kind === 'scale') && previewRef.current && !cancelled) {
       const moved = previewRef.current;
       commit({ strokes: moved.strokes, objects: moved.objects });
@@ -1196,14 +1252,14 @@ export function NotePage({
     const objectCopies = selectedObjects().map((o) => translateObject({ ...o, id: newInkId() }, 24, 24));
     commit({ strokes: [...d.strokes, ...copies], objects: [...d.objects, ...objectCopies] });
     growPage(unionBoxes([...copies.map(strokeBounds), ...objectCopies.map(objectBounds)]));
-    onSelectionChange(new Set([...copies, ...objectCopies].map((s) => s.id)));
+    selectInk(new Set([...copies, ...objectCopies].map((s) => s.id)));
   }
 
   function deleteSelection() {
     const d = latest.current.doc;
     const sel = latest.current.selection;
     commit({ strokes: d.strokes.filter((s) => !sel.has(s.id)), objects: d.objects.filter((o) => !sel.has(o.id)) });
-    onSelectionChange(new Set());
+    selectInk(new Set());
   }
 
   // ── Objetos en modo texto ───────────────────────────────────
@@ -1342,7 +1398,8 @@ export function NotePage({
             mode={mode}
             scale={scale}
             paperText={palette.text}
-            selectedId={mode === 'text' ? selectedObjectId : null}
+            // Con el lazo en «Solo dibujo» ya lo señala la caja de la selección.
+            selectedId={mode === 'draw' && selectedObjectId !== null && selection.has(selectedObjectId) ? null : selectedObjectId}
             onSelect={onSelectObject}
             onChange={updateObject}
             onCreate={createObject}
@@ -1424,8 +1481,8 @@ export function NotePage({
       {inputMode === 'draw' && (
         <p className="hidden pointer-coarse:block text-meta mt-2 self-center text-center">
           {settings.touchDraw
-            ? 'Solo dibujo: el dedo también dibuja. Usa dos dedos para desplazarte y pellizca para hacer zoom.'
-            : 'Solo dibujo: el lápiz dibuja y el dedo desplaza la hoja. Pellizca con dos dedos para hacer zoom.'}
+            ? 'Solo dibujo: el dedo también dibuja. Usa dos dedos para desplazarte y pellizca para hacer zoom. Con el lazo, toca una forma para cambiarla.'
+            : 'Solo dibujo: el lápiz dibuja y el dedo desplaza la hoja. Toca una forma con el dedo para cambiarla y pellizca para hacer zoom.'}
         </p>
       )}
     </div>

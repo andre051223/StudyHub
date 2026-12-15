@@ -77,7 +77,8 @@ export function createShape(
     width: box.width,
     height: isLineKind(kind) ? 0 : box.height,
     rotation: box.rotation ?? 0,
-    data: { ...defaultShapeData(kind), ...style, kind },
+    // El texto nace del color del borde, salvo que el estilo traiga el suyo.
+    data: { ...defaultShapeData(kind, style.stroke), ...style, kind },
   };
 }
 

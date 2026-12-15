@@ -31,7 +31,7 @@ del flujo de estudio diario** en una sola experiencia:
 
 El producto se apoya en un **dashboard** de resumen (con la hora exacta de Colombia),
 **categorías/materias** compartidas entre tareas y sesiones, una **agenda** de fechas límite,
-**modo claro/oscuro**, **Configuración** (apariencia, categorías, metas, Pomodoro y sonido),
+**modo claro/oscuro**, **Configuración** (apariencia, categorías, metas, Pomodoro, sonido y pausa activa),
 un **perfil** y capacidades **PWA** (instalable, service worker, lectura sin conexión).
 
 La app está en español y tiene un enfoque académico-profesional: interfaz sobria, neutros
@@ -50,7 +50,7 @@ claros u oscuros y un único color de marca, el verde `#67b31f` (§3).
 | Base de datos | **Supabase (Postgres)** | RLS en todas las tablas |
 | Auth | **Supabase Auth** (email + password) | `@supabase/ssr` (no usar `auth-helpers`) |
 | Cliente DB | `@supabase/supabase-js` + `@supabase/ssr` | |
-| Editor rich text | **Tiptap 3** (3.22.4) | StarterKit (ya trae Heading, Link, Underline, Strike, listas y deshacer: **no registrarlos aparte**), CodeBlockLowlight, Image, TaskList/TaskItem, Placeholder, text-style (TextStyle, FontFamily, FontSize, Color), Highlight, TextAlign, Subscript, Superscript, TableKit, y tres extensiones propias (ver §5.8) |
+| Editor rich text | **Tiptap 3** (3.22.4) | StarterKit (ya trae Heading, Link, Underline, Strike, listas y deshacer: **no registrarlos aparte**), CodeBlockLowlight, Image, TaskList/TaskItem, text-style (TextStyle, FontFamily, FontSize, Color), Highlight, TextAlign, Subscript, Superscript, TableKit, y tres extensiones propias (ver §5.8) |
 | Resaltado de código | `lowlight` | usado por CodeBlockLowlight |
 | Tinta | **perfect-freehand** (MIT) | trazos con presión; la pluma caligráfica es propia (`lib/ink/calligraphy.ts`) |
 | Expresiones y = f(x) | analizador propio (`lib/math/expression.ts`) | sin `eval` ni dependencia; ver §5.8 |
@@ -149,7 +149,8 @@ Los tokens de diseño viven en `app/globals.css` (Tailwind v4 usa `@theme`, **no
 escriben con `useTheme()` / `useSidebarState()`. La fuente de verdad es el atributo de `<html>`;
 `useSyncExternalStore` con snapshot de servidor fijo evita desajustes de hidratación, y un
 evento propio más `storage` sincronizan todos los controles (barra, panel móvil, Configuración)
-y las pestañas. El sonido usa el mismo patrón en `hooks/useSoundPreference.ts`.
+y las pestañas. El sonido y la pausa activa usan el mismo patrón en
+`hooks/useSoundPreference.ts` y `hooks/useActiveBreakPreference.ts`.
 
 **Reglas de estilo importantes al escribir UI nueva:**
 - Usar las variables de superficie (`var(--color-surface)`, `var(--color-bg)`,
@@ -240,7 +241,7 @@ StudyHub/
 │   │       └── objects/              # ObjectLayer, ObjectView, ObjectToolbar, ObjectEditors
 │   ├── tasks/                        # TasksClient, KanbanColumn, TaskCard, TaskModal
 │   ├── timer/                        # TimerProvider (motor global), TimerClient, TimerIndicator,
-│   │                                 # MiniTimer, SessionHistory, SessionForm, StudyStats,
+│   │                                 # MiniTimer, ActiveBreakModal, SessionHistory, SessionForm, StudyStats,
 │   │                                 # StudyGoals, StudyGoalsForm y PomodoroSettingsForm
 │   │                                 # (los dos formularios también en Configuración)
 │   ├── categories/                   # CategoriesClient, CategoryForm, CategoryList
@@ -274,13 +275,15 @@ StudyHub/
 │   ├── habits.ts + .test.ts          # ÚNICA fuente de las métricas de hábitos (ver §5.7)
 │   ├── timer.ts + .test.ts           # Estado guardado del reloj: valor por defecto,
 │   │                                 # phaseMinutes (duración del tramo) y normalizeTimerState
+│   ├── active-break.ts + .test.ts    # Pausa activa: cuándo se ofrece, ejercicios y duración (§8.3)
+│   ├── tick-worker.ts                # Latido en un Worker (reloj y cuenta atrás de la pausa)
 │   ├── clock.ts + .test.ts           # Reloj de Colombia: desfase con el servidor, formato
 │   ├── autosave.ts + .test.ts        # Reglas puras del autoguardado: snapshotOf, shouldSave, retryDelay
 │   ├── ink/                          # Tinta, funciones puras (ver §5.8): points, geometry,
 │   │                                 # simplify, eraser, calligraphy, recognize, history,
 │   │                                 # merge, serialize, tools, ids + ink.test.ts,
 │   │                                 # input (+ input.test.ts): modo de entrada y routePointer,
-│   │                                 # pan (+ pan.test.ts): desplazamiento con el dedo e inercia,
+│   │                                 # pan (+ pan.test.ts): desplazamiento con el dedo, inercia e isTap,
 │   │                                 # page (+ page.test.ts): tamaño de la hoja (crecer, ampliar,
 │   │                                 # recortar, combinar entre pestañas),
 │   │                                 # viewport (+ viewport.test.ts): ventana de render de la tinta
@@ -296,6 +299,7 @@ StudyHub/
 │   ├── useLocalToday.ts              # «Hoy» del navegador (null en el servidor)
 │   ├── useHtmlPreference.ts          # Tema y barra lateral (atributo de <html> + localStorage)
 │   ├── useSoundPreference.ts         # Sonido al terminar una sesión (studyhub_sound)
+│   ├── useActiveBreakPreference.ts   # Alerta de pausa activa y su duración (studyhub_active_break)
 │   └── useAutosave.ts                # Autoguardado con espera, sin bucles, reintentos y toasts con id (§5.8)
 ├── public/
 │   ├── studyhub.wsdl                 # Contrato del servicio SOAP
@@ -556,7 +560,7 @@ Se elige con el control segmentado de la barra superior (`InputModeSelector`, qu
 | `inputMode` | Lápiz | Dedo | Ratón |
 |---|---|---|---|
 | `auto` «Lápiz y teclado» (por defecto) | dibuja | desplaza, zoom, cursor, selecciona objetos | texto |
-| `draw` «Solo dibujo» | dibuja | desplaza (con «Dibujar con el dedo»: dibuja; dos dedos: zoom y desplazamiento) | dibuja |
+| `draw` «Solo dibujo» | dibuja | desplaza; un toque corto selecciona objetos (con «Dibujar con el dedo»: dibuja; dos dedos: zoom y desplazamiento) | dibuja |
 | `text` «Solo texto» | cursor y selección | desplaza, cursor | texto |
 
 `routePointer()` decide cada `pointerdown` (`ink` · `eraser` · `text` · `scroll` · `gesture` ·
@@ -567,6 +571,20 @@ objeto). `NotePage` lo aplica en `onPointerDownCapture`: con `ink`/`eraser` hace
 `preventDefault()` + `stopPropagation()`, así el editor **no pierde el foco** y el teclado
 sigue escribiendo mientras el lápiz dibuja. Los controles propios de la tinta llevan
 `data-ink-ui` y la captura los deja pasar.
+
+**Seleccionar un objeto en «Solo dibujo».** Los objetos no reciben punteros en este modo
+(`ObjectLayer` solo pinta un contorno, sin controladores): el lápiz siempre dibuja, también
+encima de una forma seleccionada, y el dedo siempre desplaza. Lo resuelve `NotePage`:
+- **Toque corto con el dedo** (`handleTap`): se decide al levantar el dedo, con `isTap`
+  (`lib/ink/pan.ts`: menos de 6 px y hasta 400 ms), sin segundo dedo y fuera de la ventana de
+  rechazo de palma. `objectAtPoint` (`lib/canvas/transform.ts`) busca el objeto; el interior de
+  una forma sin relleno también cuenta. En el papel vacío, deselecciona.
+- **Lazo** (`selectInk`): tocar un objeto o rodear solo uno abre su pestaña; la caja del lazo
+  sigue sirviendo para moverlo y escalarlo. Es la única vía con «Dibujar con el dedo» activo.
+- Al dibujar o borrar se deselecciona **al terminar el trazo**, no al empezar: cambiar de pestaña
+  puede cambiar el alto de la cinta y movería la hoja a mitad del trazo.
+- Los atajos sobre el objeto (Supr, Ctrl+D, flechas) no actúan en este modo; se usan los botones
+  de su pestaña. Supr sí borra lo seleccionado con el lazo.
 
 **El lápiz nunca desplaza la hoja (`pageTouchAction`).** En `auto` y `draw` la hoja lleva
 `touch-action: none` y el desplazamiento con un dedo lo hace la propia página (`beginPan` en
@@ -603,7 +621,8 @@ Tres son propias: `Indent` (Tab / Mayús+Tab fuera de listas y tablas, `data-ind
 sobre las líneas) y `FontSizeStep` (Ctrl+Mayús+> / <). Las reglas puras están en
 `lib/editor/format.ts`. La barra se suscribe con `useEditorState`: en Tiptap 3 `useEditor` ya
 no vuelve a renderizar en cada transacción. **Ctrl+K no se usa en el editor**: es la paleta de
-comandos.
+comandos. La página vacía se ve en blanco, solo con el papel: no hay texto de ejemplo ni
+extensión Placeholder.
 
 **Objetos (`lib/canvas/`, `components/notes/canvas/objects/`).** `CanvasObject` es una caja sin
 rotar `(x, y, width, height)` girada `rotation` grados alrededor de su centro; las líneas
@@ -612,6 +631,13 @@ aunque esté girado), girar, extremos de línea y lazo; `shapes.ts` los trazados
 se arrastra, el cambio vive en un borrador y se confirma al soltar: **cada gesto es un solo
 paso de deshacer**. El texto de los objetos se añade a `notes.content_text`
 (`objectsSearchText`), así la búsqueda los encuentra.
+
+**Color de las formas.** El estilo de las formas nuevas es `settings.shapeStyle`
+(`useInkSettings`, persistido en `studyhub_ink_settings`). Lo cambian «Insertar › Formas»
+(`InsertObjectsGroup`) y la pestaña «Forma», siempre con `ColorMenu` (paleta `INK_COLORS`), y se
+usa hasta que se vuelva a cambiar. Las líneas ignoran el relleno. El texto de una forma nueva
+nace del color del borde (`createShape`); las que salen de un trazo reconocido toman el color
+del trazo. `RibbonPopover` admite un menú dentro de otro: Esc cierra solo el de dentro.
 
 **Conversión a forma (`lib/ink/recognize.ts`).** Con el lápiz quieto 500 ms al terminar, se
 ofrece la forma limpia más cercana (línea, rectángulo —también inclinado—, elipse,
@@ -879,11 +905,13 @@ desconocido en «Trabajo profundo» detenido, conservando tarea y categoría.
     borrador por trazo y por área; lazo (tinta y objetos); grosor 0,5–24 px; 16 colores,
     personalizado y recientes; opacidad; 4 lápices favoritos; regla; ajustes del lápiz.
   - **Insertar**: formas (línea, flecha, rectángulo, rectángulo redondeado, elipse,
-    triángulo, rombo, estrella, llamada), gráfica de datos (barras, líneas, circular; hasta
+    triángulo, rombo, estrella, llamada) con color de borde y de relleno antes de dibujarlas,
+    gráfica de datos (barras, líneas, circular; hasta
     12 filas y 3 series), plano cartesiano y función y = f(x) (hasta 4); tabla, imagen
     (Storage `notes-images`), enlace, línea horizontal, cita y código.
   - Contextuales: **Tabla** (con el cursor en una tabla) y **Forma / Gráfica / Plano** (con un
-    objeto seleccionado: estilo, texto, girar, orden, duplicar, eliminar, editar datos).
+    objeto seleccionado, en todos los modos de entrada: estilo, texto, girar, orden, duplicar,
+    eliminar, editar datos).
   - La cinta se fija arriba o abajo; en pantallas táctiles los botones miden 44 × 44 px.
 - Menú de papel: tipo, separación, color del papel (blanco, crema, gris oscuro), margen rojo y
   tamaño de la hoja con «Recortar al contenido».
@@ -928,6 +956,19 @@ desconocido en «Trabajo profundo» detenido, conservando tarea y categoría.
   se renderiza en una ventana flotante (Document Picture-in-Picture) con icono propio
   (`app/icons/timer/route.tsx`) y el tiempo restante en el título; sigue abierta al navegar
   por la app y se cierra al cerrar sesión.
+- **Pausa activa** (`ActiveBreakModal`, reglas en `lib/active-break.ts`): al completar
+  «Trabajo profundo» con 45 min programados o al cerrar la tanda del Pomodoro (cuando toca el
+  descanso largo, sean 4 bloques u otro número), `TimerProvider` abre un modal con un ejercicio
+  al azar (nunca el mismo dos veces seguidas) y una cuenta atrás. Nunca con el cronómetro, al
+  detener antes de tiempo ni si el final se detecta tarde (`late`).
+  - Es independiente del reloj: no lo para ni lo arranca, no reemplaza el descanso largo y
+    **no se guarda** (no es estudio). Recargar la página la pierde.
+  - No se cierra con un clic fuera (`Modal` con `closeOnBackdrop={false}`); Esc y la X equivalen
+    a «Omitir». El foco va al contenido y no a un botón: puede abrirse mientras se escribe.
+  - La cuenta atrás usa marcas de tiempo y el latido de `lib/tick-worker.ts`. La campana
+    respeta `isSoundEnabled()`.
+  - **Valoración de concentración:** el contexto entrega `pendingRating` como `null` mientras el
+    modal está abierto, así la pregunta (una tarjeta de `/timer`) aparece al cerrarlo.
 - **Ejecución en segundo plano:** mientras el reloj corre, `TimerProvider` retiene un Web Lock
   (Chromium no congela ni descarta pestañas con un lock tomado, lo que evita que las
   "pestañas en suspensión" de Edge maten la sesión y la ventana flotante) y el latido sale de
@@ -976,6 +1017,9 @@ desconocido en «Trabajo profundo» detenido, conservando tarea y categoría.
      (`useTimer().pomodoro`); al guardar los entrega con `setPomodoro` (§6.2).
   5. **Sonido** (`#sonido`): interruptor (`role="switch"`) del sonido al terminar una sesión
      (`studyhub_sound`, activado por defecto: solo `'off'` lo apaga; `hooks/useSoundPreference.ts`).
+  6. **Pausa activa** (`#pausa-activa`): interruptor de la alerta (activada por defecto) y
+     duración de 2 a 10 min (5 por defecto). `hooks/useActiveBreakPreference.ts`, clave
+     `studyhub_active_break`; reglas en §8.3.
 - **`/categories`** solo redirige a `/configuracion#categorias` (`redirect()` en su página, para
   seguir bajo el layout que comprueba la sesión). No romper esa ruta: hay enlaces guardados.
 - Accesos: menú de usuario de la barra lateral, pie del panel móvil y Ctrl+K («Ir a Configuración»).
@@ -1051,6 +1095,8 @@ desconocido en «Trabajo profundo» detenido, conservando tarea y categoría.
   guardado y oculto; la página se abre con 960 y se ve con «Ampliar a la derecha».
 - **Pellizco rápido hacia afuera** en una hoja grande: puede asomar un borde sin pintar durante
   un fotograma, hasta que la ventana de lienzo se recoloca.
+- **Pausa activa con varias pestañas:** el modal sale en la pestaña que detecta el final de la
+  sesión, que puede no ser la visible.
 
 ---
 
@@ -1125,13 +1171,14 @@ SUPABASE_SERVICE_ROLE_KEY=your-service-role-key-here   # solo scripts admin, nun
   | `studyhub_theme` | `'light'` · `'dark'` | `themeInitScript`, `useTheme()` (barra y Configuración) |
   | `studyhub_sidebar` | `'expanded'` (defecto) · `'collapsed'` | `themeInitScript`, `useSidebarState()` |
   | `studyhub_sound` | `'on'` · `'off'` (ausente = activado) | `useSoundPreference`, `TimerProvider` |
+  | `studyhub_active_break` | `{ enabled, minutes }` en JSON (ausente = activada, 5 min) | `useActiveBreakPreference`, `TimerProvider` |
   | `studyhub_timer_state` | `TimerState` en JSON | `TimerProvider` (normalizado con `normalizeTimerState`) |
-
-  `studyhub_team` (equipo favorito de la versión F1) ya no se usa: `themeInitScript` la borra.
   | `studyhub_ink_settings` | ajustes del lápiz | `useInkSettings` (§5.8) |
   | `studyhub_notes_panel` | panel lateral de páginas abierto o cerrado | `NoteEditor` |
   | `studyhub_offline_notes` | copia del texto de las páginas | `lib/offline.ts` (§9); se borra al cerrar sesión |
   | `studyhub_install_dismissed` | aviso de instalación descartado | `InstallPrompt` |
+
+  `studyhub_team` (equipo favorito de la versión F1) ya no se usa: `themeInitScript` la borra.
 - **Tiptap:** comprobar contra `node_modules` qué trae ya `StarterKit` antes de registrar una
   extensión (en la 3 incluye Link y Underline). Toda extensión nueva va en
   `components/notes/editor/extensions.ts`.

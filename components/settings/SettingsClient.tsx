@@ -4,6 +4,7 @@ import { useId } from 'react';
 import {
   Bell,
   BellOff,
+  HeartPulse,
   Moon,
   Paintbrush,
   PanelLeftClose,
@@ -18,6 +19,8 @@ import type { Category } from '@/lib/types';
 import { cn } from '@/lib/utils';
 import { useSidebarState, useTheme, type SidebarState, type Theme } from '@/hooks/useHtmlPreference';
 import { useSoundEnabled } from '@/hooks/useSoundPreference';
+import { useActiveBreakPreference } from '@/hooks/useActiveBreakPreference';
+import { MAX_BREAK_MINUTES, MIN_BREAK_MINUTES } from '@/lib/active-break';
 import { CategoriesClient } from '@/components/categories/CategoriesClient';
 import { StudyGoalsForm } from '@/components/timer/StudyGoalsForm';
 import { PomodoroSettingsForm } from '@/components/timer/PomodoroSettingsForm';
@@ -35,6 +38,7 @@ const SECTIONS = [
   { id: 'metas', label: 'Metas de estudio' },
   { id: 'pomodoro', label: 'Pomodoro' },
   { id: 'sonido', label: 'Sonido' },
+  { id: 'pausa-activa', label: 'Pausa activa' },
 ] as const;
 
 /**
@@ -49,6 +53,8 @@ export function SettingsClient({ categories, dailyGoal, weeklyGoal }: Props) {
   const [theme, setTheme] = useTheme();
   const [sidebar, setSidebar] = useSidebarState();
   const [soundOn, setSoundOn] = useSoundEnabled();
+  const activeBreak = useActiveBreakPreference();
+  const breakMinutesId = useId();
   // Los ajustes del Pomodoro viven en el reloj global (TimerProvider): al
   // guardarlos aquí se le pasan para que la próxima tanda ya los use.
   const { pomodoro, setPomodoro } = useTimer();
@@ -143,6 +149,46 @@ export function SettingsClient({ categories, dailyGoal, weeklyGoal }: Props) {
             iconOn={Bell}
             iconOff={BellOff}
           />
+        </div>
+      </Section>
+
+      <Section
+        id="pausa-activa"
+        icon={HeartPulse}
+        title="Pausa activa"
+        description="Se guarda en este navegador."
+      >
+        <div className="bg-[var(--color-surface)] rounded-2xl shadow-[var(--shadow-card)] p-5 space-y-5">
+          <Switch
+            checked={activeBreak.enabled}
+            onChange={activeBreak.setEnabled}
+            label="Alerta de pausa activa"
+            hint="Propone un ejercicio breve al completar 45 minutos de Trabajo profundo o una tanda de Pomodoro."
+            iconOn={HeartPulse}
+            iconOff={HeartPulse}
+          />
+          <div className={activeBreak.enabled ? undefined : 'opacity-50'}>
+            <div className="flex items-baseline justify-between gap-4">
+              <label htmlFor={breakMinutesId} className="text-sm font-medium text-[var(--color-text)]">
+                Duración de la pausa
+              </label>
+              <output htmlFor={breakMinutesId} className="text-sm tabular-nums text-[var(--color-text-soft)]">
+                {activeBreak.minutes} min
+              </output>
+            </div>
+            <input
+              id={breakMinutesId}
+              type="range"
+              min={MIN_BREAK_MINUTES}
+              max={MAX_BREAK_MINUTES}
+              step={1}
+              value={activeBreak.minutes}
+              disabled={!activeBreak.enabled}
+              onChange={(e) => activeBreak.setMinutes(Number(e.target.value))}
+              aria-valuetext={`${activeBreak.minutes} minutos`}
+              className="mt-1 h-9 pointer-coarse:h-11 w-full accent-[var(--color-primary)] disabled:cursor-not-allowed"
+            />
+          </div>
         </div>
       </Section>
     </div>

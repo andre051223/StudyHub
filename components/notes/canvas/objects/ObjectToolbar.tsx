@@ -23,10 +23,21 @@ import { normalizeRotation } from '@/lib/canvas/transform';
 import { cn } from '@/lib/utils';
 import { ColorMenu } from '../../editor/ColorMenu';
 import { BTN, Divider, Group, RibbonButton, RibbonPopover, keepFocus } from '../../editor/ribbon';
+import { PAPER_PALETTE, type PaperColor } from '../../paper';
 import type { ShapeStyle } from '../useInkSettings';
 
-/** Miniatura de una forma para los menús. */
-export function ShapeIcon({ kind, size = 22 }: { kind: ShapeKind; size?: number }) {
+/** Miniatura de una forma para los menús, con los colores con los que saldrá. */
+export function ShapeIcon({
+  kind,
+  size = 22,
+  stroke = 'currentColor',
+  fill = null,
+}: {
+  kind: ShapeKind;
+  size?: number;
+  stroke?: string;
+  fill?: string | null;
+}) {
   const line = isLineKind(kind);
   const w = size;
   const h = line ? size : size * 0.72;
@@ -35,11 +46,11 @@ export function ShapeIcon({ kind, size = 22 }: { kind: ShapeKind; size?: number 
       <g transform={`translate(0 ${(size - h) / 2})`}>
         {line ? (
           <g transform={`rotate(-30 ${w / 2} ${h / 2})`}>
-            <path d={`M0 ${h / 2} L${kind === 'arrow' ? w - 5 : w} ${h / 2}`} stroke="currentColor" strokeWidth={1.8} fill="none" />
-            {kind === 'arrow' && <path d={arrowHeadPath(w, h, 1)} fill="currentColor" />}
+            <path d={`M0 ${h / 2} L${kind === 'arrow' ? w - 5 : w} ${h / 2}`} stroke={stroke} strokeWidth={1.8} fill="none" />
+            {kind === 'arrow' && <path d={arrowHeadPath(w, h, 1)} fill={stroke} />}
           </g>
         ) : (
-          <path d={shapePath(kind, w, h)} stroke="currentColor" strokeWidth={1.6} fill="none" strokeLinejoin="round" />
+          <path d={shapePath(kind, w, h)} stroke={stroke} strokeWidth={1.6} fill={fill ?? 'none'} strokeLinejoin="round" />
         )}
       </g>
     </svg>
@@ -59,12 +70,17 @@ function LineStyleIcon({ style }: { style: LineStyle }) {
 interface InsertProps {
   placing: ShapeKind | null;
   onPlace: (kind: ShapeKind | null) => void;
+  /** Estilo con el que nacerá la forma (se recuerda en los ajustes). */
+  shapeStyle: ShapeStyle;
+  onShapeStyle: (style: Partial<ShapeStyle>) => void;
+  /** Fondo de las miniaturas: el del papel, donde se verán los colores. */
+  paperColor: PaperColor;
   onInsertChart: () => void;
   onInsertCartesian: (withFunction: boolean) => void;
 }
 
 /** Grupo de la pestaña «Insertar» con las formas y las gráficas. */
-export function InsertObjectsGroup({ placing, onPlace, onInsertChart, onInsertCartesian }: InsertProps) {
+export function InsertObjectsGroup({ placing, onPlace, shapeStyle, onShapeStyle, paperColor, onInsertChart, onInsertCartesian }: InsertProps) {
   return (
     <>
       <Group label="Formas">
@@ -94,13 +110,42 @@ export function InsertObjectsGroup({ placing, onPlace, onInsertChart, onInsertCa
                     title={SHAPE_LABELS[k]}
                     aria-pressed={placing === k}
                     className={cn(
-                      'flex items-center justify-center h-11 rounded-md transition-colors',
-                      placing === k ? 'bg-[var(--color-primary-soft)] text-[var(--color-primary)]' : 'text-[var(--color-text)] hover:bg-[var(--color-gray-light)]'
+                      'flex items-center justify-center h-11 rounded-md border transition-colors',
+                      'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]',
+                      placing === k
+                        ? 'border-[var(--color-primary)] ring-1 ring-[var(--color-primary)]'
+                        : 'border-[var(--color-gray-border)] hover:border-[var(--color-primary)]'
                     )}
+                    style={{ backgroundColor: PAPER_PALETTE[paperColor].background }}
                   >
-                    <ShapeIcon kind={k} />
+                    {/* El halo gris distingue un color igual al del papel (blanco sobre blanco). */}
+                    <span className="[filter:drop-shadow(0_0_1px_#6c757d)]">
+                      <ShapeIcon kind={k} stroke={shapeStyle.stroke} fill={shapeStyle.fill} />
+                    </span>
                   </button>
                 ))}
+              </div>
+              <div role="group" aria-label="Color de la forma" className="mt-2 pt-1 border-t border-[var(--color-gray-border)]">
+                <div className="flex items-center justify-between gap-2 px-1 text-sm text-[var(--color-text)]">
+                  Color del borde
+                  <ColorMenu
+                    label="Color del borde"
+                    icon={<Pencil size={15} />}
+                    value={shapeStyle.stroke}
+                    onChange={(c) => onShapeStyle({ stroke: c })}
+                  />
+                </div>
+                <div className="flex items-center justify-between gap-2 px-1 text-sm text-[var(--color-text)]">
+                  Color de relleno
+                  <ColorMenu
+                    label="Color de relleno"
+                    icon={<PaintBucket size={15} />}
+                    value={shapeStyle.fill}
+                    onChange={(c) => onShapeStyle({ fill: c })}
+                    onClear={() => onShapeStyle({ fill: null })}
+                    clearLabel="Sin relleno"
+                  />
+                </div>
               </div>
               <p className="text-meta mt-2 px-1">Elige una forma y arrástrala sobre la página. Con Mayús queda proporcionada.</p>
             </div>

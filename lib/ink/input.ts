@@ -15,7 +15,10 @@
  *
  * Sobre una forma o una gráfica, en «Lápiz y teclado» el lápiz escribe encima
  * (anotar una gráfica es lo normal); solo manipula el objeto si ya está
- * seleccionado. Dedo y ratón lo seleccionan y lo mueven.
+ * seleccionado. Dedo y ratón lo seleccionan y lo mueven. En «Solo dibujo» los
+ * objetos no reciben punteros: el lápiz siempre dibuja y el dedo siempre
+ * desplaza; los selecciona un toque corto con el dedo o el lazo (NotePage,
+ * `handleTap` y `selectInk`).
  */
 export type InputMode = 'auto' | 'draw' | 'text';
 

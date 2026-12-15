@@ -17,7 +17,11 @@ import { createSessionAction } from '@/app/(app)/timer/actions';
 import type { PomodoroSettings, StudySession, TimerMode, TimerState } from '@/lib/types';
 import { formatDuration } from '@/lib/utils';
 import { defaultTimerState, normalizeTimerState, phaseMinutes } from '@/lib/timer';
+import { createTickWorker } from '@/lib/tick-worker';
+import { pickExercise, shouldOfferActiveBreak, type ActiveBreakExercise } from '@/lib/active-break';
 import { isSoundEnabled } from '@/hooks/useSoundPreference';
+import { getActiveBreakMinutes, isActiveBreakEnabled } from '@/hooks/useActiveBreakPreference';
+import { ActiveBreakModal } from './ActiveBreakModal';
 import { MiniTimer } from './MiniTimer';
 
 // ── Motor del temporizador ──────────────────────────────────────
@@ -51,24 +55,6 @@ export const TIMER_MODE_LABELS: Record<TimerMode, string> = {
   stopwatch: 'Cronómetro',
   pomodoro: 'Pomodoro',
 };
-
-/**
- * Worker mínimo que emite un mensaje cada `ms`. Se crea desde un Blob para no
- * necesitar un archivo aparte ni configuración del bundler. Devuelve null si el
- * navegador no lo permite, y el llamador usa entonces un setInterval normal.
- */
-function createTickWorker(ms: number): Worker | null {
-  if (typeof Worker === 'undefined') return null;
-  try {
-    const src = `setInterval(() => postMessage(0), ${ms});`;
-    const url = URL.createObjectURL(new Blob([src], { type: 'text/javascript' }));
-    const worker = new Worker(url);
-    URL.revokeObjectURL(url);
-    return worker;
-  } catch {
-    return null;
-  }
-}
 
 /**
  * Id de la sesión que se está cronometrando. Se genera al arrancar y viaja con
@@ -154,6 +140,13 @@ function displayValue(s: TimerState, p: PomodoroSettings): number {
   return s.mode === 'stopwatch' ? computeElapsedSeconds(s) : computeSecondsLeft(s, p);
 }
 
+/** Pausa activa en pantalla. `id` distingue una de la siguiente. */
+interface ActiveBreak {
+  id: number;
+  minutes: number;
+  exercise: ActiveBreakExercise;
+}
+
 type SavedListener = (session: StudySession) => void;
 
 interface TimerContextValue {
@@ -171,7 +164,10 @@ interface TimerContextValue {
   startLabel: string;
   pomodoro: PomodoroSettings;
   setPomodoro: (p: PomodoroSettings) => void;
-  /** Sesión recién completada, a la espera de que el usuario diga cómo le fue. */
+  /**
+   * Sesión recién completada, a la espera de que el usuario diga cómo le fue.
+   * Con la pausa activa en pantalla es null: se pregunta al cerrarla.
+   */
   pendingRating: StudySession | null;
   setPendingRating: Dispatch<SetStateAction<StudySession | null>>;
   pipOpen: boolean;
@@ -217,6 +213,9 @@ export function TimerProvider({ initialPomodoro, children }: Props) {
   const [secondsLeft, setSecondsLeft] = useState(defaultTimerState.durationMinutes * 60);
   const [pomodoro, setPomodoro] = useState(initialPomodoro);
   const [pendingRating, setPendingRating] = useState<StudySession | null>(null);
+  const [activeBreak, setActiveBreak] = useState<ActiveBreak | null>(null);
+  /** Último ejercicio propuesto, para no repetirlo en la siguiente pausa. */
+  const lastExerciseRef = useRef<string | null>(null);
   const [pipWindow, setPipWindow] = useState<Window | null>(null);
   const tickRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -532,6 +531,35 @@ export function TimerProvider({ initialPomodoro, children }: Props) {
     sendBrowserNotification(message);
   }
 
+  // ── Pausa activa ────────────────────────────────────────────
+  //
+  // Independiente del reloj: no lo para ni lo arranca, y no se guarda.
+
+  function nextExercise(): ActiveBreakExercise {
+    const exercise = pickExercise(lastExerciseRef.current);
+    lastExerciseRef.current = exercise.id;
+    return exercise;
+  }
+
+  /** ¿Toca proponer la pausa al terminar `s`? `cyclesDone` incluye el bloque recién terminado. */
+  function wantsActiveBreak(s: TimerState, cyclesDone: number, late: boolean): boolean {
+    const p = pomodoroRef.current;
+    return (
+      isActiveBreakEnabled() &&
+      shouldOfferActiveBreak(s.mode, phaseMinutes(s, p), cyclesDone, p.cyclesBeforeLongBreak, late)
+    );
+  }
+
+  function openActiveBreak() {
+    const exercise = nextExercise();
+    setActiveBreak((prev) => ({ id: (prev?.id ?? 0) + 1, minutes: getActiveBreakMinutes(), exercise }));
+  }
+
+  function changeExercise() {
+    const exercise = nextExercise();
+    setActiveBreak((prev) => prev && { ...prev, exercise });
+  }
+
   /** Estado de reposo que conserva los ajustes del usuario (modo, duración, tarea, categoría). */
   function idleFrom(s: TimerState): TimerState {
     return {
@@ -555,8 +583,16 @@ export function TimerProvider({ initialPomodoro, children }: Props) {
     // Primero se para el reloj y después se guarda: ver la regla de los
     // controles al principio del archivo.
     commit(idleFrom(s));
-    announceEnd(late, endAt, '¡Sesión completada! Tiempo de descansar.');
+    const offerBreak = wantsActiveBreak(s, 0, late);
+    announceEnd(
+      late,
+      endAt,
+      offerBreak
+        ? `Hora de una pausa activa. Completaste ${s.durationMinutes} minutos de trabajo profundo.`
+        : '¡Sesión completada! Tiempo de descansar.'
+    );
     if (!late) toast.success('¡Sesión completada!');
+    if (offerBreak) openActiveBreak();
     void saveSession(s, true, endAt).then((saved) => {
       if (saved) setPendingRating(saved);
     });
@@ -598,14 +634,20 @@ export function TimerProvider({ initialPomodoro, children }: Props) {
     const longBreak = cyclesDone % pomodoroRef.current.cyclesBeforeLongBreak === 0;
 
     commit({ ...s, ...idle, phase: longBreak ? 'long_break' : 'break', cyclesDone });
+    const offerBreak = wantsActiveBreak(s, cyclesDone, late);
     announceEnd(
       late,
       endAt,
-      longBreak
+      offerBreak
+        ? 'Hora de una pausa activa. Completaste la tanda de Pomodoro.'
+        : longBreak
         ? '¡Tanda completada! Puedes iniciar el descanso largo o seguir con otro bloque.'
         : `Bloque ${cyclesDone} completado. Inicia el descanso o pasa al siguiente bloque.`
     );
     if (!late) toast.success(longBreak ? '¡Tanda completada!' : `Bloque ${cyclesDone} completado`);
+    // El reloj ya quedó en el descanso largo, esperando la decisión del
+    // usuario; la pausa activa no lo reemplaza.
+    if (offerBreak) openActiveBreak();
     void saveSession(s, true, endAt).then((saved) => {
       if (saved) setPendingRating(saved);
     });
@@ -761,7 +803,7 @@ export function TimerProvider({ initialPomodoro, children }: Props) {
       startLabel,
       pomodoro,
       setPomodoro,
-      pendingRating,
+      pendingRating: activeBreak ? null : pendingRating,
       setPendingRating,
       pipOpen,
       ...stable,
@@ -778,6 +820,7 @@ export function TimerProvider({ initialPomodoro, children }: Props) {
       startLabel,
       pomodoro,
       pendingRating,
+      activeBreak,
       pipOpen,
       stable,
       changeMode,
@@ -789,6 +832,16 @@ export function TimerProvider({ initialPomodoro, children }: Props) {
     <TimerContext.Provider value={value}>
       <TimerClockContext.Provider value={secondsLeft}>
         {children}
+        {activeBreak && (
+          <ActiveBreakModal
+            key={activeBreak.id}
+            minutes={activeBreak.minutes}
+            exercise={activeBreak.exercise}
+            onAnotherExercise={changeExercise}
+            onBell={playBell}
+            onClose={() => setActiveBreak(null)}
+          />
+        )}
         {/* La ventana flotante es un portal del mismo árbol y no una segunda
             raíz de React: se actualiza en el mismo commit que el estado, sin
             pasar por un effect intermedio, y React la desmonta sola al
