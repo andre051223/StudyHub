@@ -152,7 +152,7 @@ export class HabitModel extends BaseModel {
       .gte('log_date', from)
       .lte('log_date', to);
     if (error) this.handleError(error);
-    return (data ?? []).map((log) => ({ ...log, value: Number(log.value) }));
+    return (data ?? []).map((log) => ({ ...log, value: Number(log.value), skipped: log.skipped === true }));
   }
 
   private async patch(id: string, patch: Record<string, unknown>, userId: string): Promise<Habit> {

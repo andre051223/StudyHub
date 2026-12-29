@@ -4,7 +4,7 @@ import { useMemo } from 'react';
 import { format } from 'date-fns';
 import { es } from 'date-fns/locale';
 import { heatmapLevel } from '@/lib/stats';
-import { formatPercent, habitYearHeatmap, type HabitLike, type LogIndex } from '@/lib/habits';
+import { formatPercent, habitPeriodOf, habitYearHeatmap, type HabitLike, type LogIndex } from '@/lib/habits';
 
 interface Props {
   habits: HabitLike[];
@@ -28,22 +28,25 @@ const CELL = 11;
 
 /** Mapa de calor anual del cumplimiento diario (domingo a sábado por columna). */
 export function HabitHeatmap({ habits, index, floorKey, now }: Props) {
+  // Año de hábitos: el 28/12/2026 ya es 2027 (HABIT_YEAR_STARTS en lib/habits.ts).
+  const year = habitPeriodOf(now).year;
   const { weeks, monthLabels } = useMemo(() => {
     const grid = habitYearHeatmap(habits, index, floorKey, now);
     const labels: { index: number; label: string }[] = [];
     let lastMonth = -1;
     grid.forEach((week, i) => {
       // La etiqueta va en la primera semana que ya tiene un día del mes nuevo
-      // dentro del año en curso.
-      const day = week.find((d) => d.date.getFullYear() === now.getFullYear()) ?? week[0];
-      const month = day.date.getMonth();
+      // dentro del año en curso; el mes es el de hábitos, así que los últimos
+      // días de diciembre que abren 2027 se rotulan «ene».
+      const day = week.find((d) => habitPeriodOf(d.date).year === year) ?? week[0];
+      const month = habitPeriodOf(day.date).month;
       if (month !== lastMonth) {
-        labels.push({ index: i, label: format(day.date, 'LLL', { locale: es }) });
+        labels.push({ index: i, label: format(new Date(year, month, 1), 'LLL', { locale: es }) });
         lastMonth = month;
       }
     });
     return { weeks: grid, monthLabels: labels };
-  }, [habits, index, floorKey, now]);
+  }, [habits, index, floorKey, now, year]);
 
   const columns = `repeat(${weeks.length}, ${CELL}px)`;
   const rows = `repeat(7, ${CELL}px)`;
@@ -51,7 +54,7 @@ export function HabitHeatmap({ habits, index, floorKey, now }: Props) {
   return (
     <section className="bg-[var(--color-surface)] rounded-xl p-5 shadow-[var(--shadow-card)]">
       <div className="flex flex-wrap items-baseline justify-between gap-2 mb-3">
-        <h2 className="heading-section text-[var(--color-text)]">Constancia en {now.getFullYear()}</h2>
+        <h2 className="heading-section text-[var(--color-text)]">Constancia en {year}</h2>
         <p className="text-meta">Cumplimiento diario de todos los hábitos</p>
       </div>
 
@@ -85,7 +88,7 @@ export function HabitHeatmap({ habits, index, floorKey, now }: Props) {
                   return (
                     <span
                       key={day.key}
-                      title={day.inactive ? undefined : `${label}: sin hábitos programados`}
+                      title={day.inactive ? undefined : `${label}: sin hábitos programados o todos en N/A`}
                       className="rounded-[2px] border border-dashed border-[var(--color-gray-border)] opacity-50"
                       style={{ width: CELL, height: CELL }}
                     />

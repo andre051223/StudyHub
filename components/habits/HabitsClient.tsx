@@ -8,12 +8,16 @@ import { createClient } from '@/lib/supabase/client';
 import { upsertHabitLogSchema } from '@/lib/api/schemas';
 import { localDayKey } from '@/lib/stats';
 import {
+  habitMonthRange,
+  habitPeriodOf,
   indexLogs,
   logKey,
+  logRowOf,
   parseDayKey,
   summarizeHabits,
   trackerDays,
   trackerFloor,
+  type HabitDayValue,
   type LogIndex,
 } from '@/lib/habits';
 import { useLocalToday } from '@/hooks/useLocalToday';
@@ -80,7 +84,7 @@ export function HabitsClient({ initialHabits, initialLogs, userId }: Props) {
 
   // ── Registro de días ───────────────────────────────────────
 
-  function applyValue(key: string, value: number | undefined) {
+  function applyValue(key: string, value: HabitDayValue | undefined) {
     const next = new Map(indexRef.current);
     if (value === undefined) next.delete(key);
     else next.set(key, value);
@@ -88,8 +92,9 @@ export function HabitsClient({ initialHabits, initialLogs, userId }: Props) {
     setIndex(next);
   }
 
-  function setValue(habit: Habit, dayKey: string, value: number) {
-    const parsed = upsertHabitLogSchema.safeParse({ habit_id: habit.id, log_date: dayKey, value });
+  /** `value` puede ser `SKIPPED` (N/A): se guarda como value 0 y skipped true. */
+  function setValue(habit: Habit, dayKey: string, value: HabitDayValue) {
+    const parsed = upsertHabitLogSchema.safeParse({ habit_id: habit.id, log_date: dayKey, ...logRowOf(value) });
     if (!parsed.success) {
       toast.error(parsed.error.issues[0]?.message ?? 'Valor inválido.');
       return;
@@ -224,17 +229,19 @@ export function HabitsClient({ initialHabits, initialLogs, userId }: Props) {
     );
   }
 
+  // Meses de hábitos, no de calendario: el 28/12/2026 ya es enero de 2027
+  // (HABIT_YEAR_STARTS en lib/habits.ts).
   const floorKey = trackerFloor(habits, now);
-  const floorDate = parseDayKey(floorKey);
-  const minOffset =
-    (floorDate.getFullYear() - now.getFullYear()) * 12 + (floorDate.getMonth() - now.getMonth());
+  const current = habitPeriodOf(now);
+  const floor = habitPeriodOf(parseDayKey(floorKey));
+  const minOffset = (floor.year - current.year) * 12 + (floor.month - current.month);
   const offset = Math.max(minOffset, Math.min(MAX_MONTHS_AHEAD, monthOffset));
-  const view = new Date(now.getFullYear(), now.getMonth() + offset, 1);
+  const view = new Date(current.year, current.month + offset, 1);
   // En el mes en curso la cuadrícula puede empezar en el domingo de la semana
   // actual, aunque caiga en el mes anterior (lib/habits.ts, trackerDays).
   const grid = trackerDays(view.getFullYear(), view.getMonth(), now);
   const viewStartKey = grid.days[0].key;
-  const viewEndKey = localDayKey(new Date(view.getFullYear(), view.getMonth() + 1, 0));
+  const viewEndKey = localDayKey(habitMonthRange(view.getFullYear(), view.getMonth()).to);
 
   function goToToday() {
     setMonthOffset(0);

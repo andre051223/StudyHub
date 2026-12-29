@@ -7,6 +7,11 @@
  * - **Día evaluable** de un hábito: está en `schedule_days`, es ≥
  *   `start_date`, es ≤ hoy (local) y es anterior al día en que se archivó.
  *   Los días futuros y los no programados no cuentan, ni a favor ni en contra.
+ * - **N/A** (`SKIPPED`): el usuario marca un día evaluable como descanso o
+ *   imprevisto. Ese día sigue siendo marcable (para quitar el N/A), pero no
+ *   cuenta: no rompe ni suma a la racha y queda fuera de los porcentajes,
+ *   igual que un día no programado. Las métricas preguntan `countsOnDay`;
+ *   `isEvaluableDay` solo dice si la casilla se puede marcar.
  * - **Cumplimiento de un día:** `boolean` → 1 si `value = 1`, si no 0.
  *   `quantity` → `min(value / target_value, 1)`, así que 6 de 8 vasos = 0,75.
  *   «Cumplido» significa llegar a 1.
@@ -14,6 +19,12 @@
  *   se convierte en fecha con `parseDayKey()`, nunca con `new Date(clave)`:
  *   esa forma la interpreta como medianoche UTC, que en Colombia es el día
  *   anterior a las 19:00.
+ * - **Año de hábitos.** Un año de hábitos empieza el 1 de enero, salvo los de
+ *   `HABIT_YEAR_STARTS`, que empiezan antes («borrón y cuenta nueva»). Los
+ *   días que adelanta pertenecen a enero de ese año y no al diciembre
+ *   anterior: tracker, tarjetas, gráfica y mapa de calor usan siempre
+ *   `monthRange`, `yearRange` y `habitPeriodOf`, nunca `getFullYear()` ni
+ *   `getMonth()` directamente.
  *
  * Todas las funciones son puras y reciben `now`, así que se prueban con fecha
  * fija. Los porcentajes se devuelven como fracción 0–1; `null` significa «no
@@ -24,18 +35,23 @@ import {
   localDayKey,
   startOfLocalDay,
   startOfLocalWeek,
-  startOfLocalMonth,
-  startOfLocalYear,
 } from './stats';
 
 export type HabitLike = Pick<
   Habit,
   'id' | 'kind' | 'target_value' | 'schedule_days' | 'start_date' | 'archived_at'
 >;
-export type HabitLogLike = Pick<HabitLog, 'habit_id' | 'log_date' | 'value'>;
+export type HabitLogLike = Pick<HabitLog, 'habit_id' | 'log_date' | 'value'> &
+  Partial<Pick<HabitLog, 'skipped'>>;
 
-/** Valor registrado por hábito y día: clave `habitId|YYYY-MM-DD`. */
-export type LogIndex = Map<string, number>;
+/** Marca de un día en N/A (descanso o imprevisto): no cuenta para nada. */
+export const SKIPPED = 'skip' as const;
+
+/** Lo registrado en un día: un valor (1/0 en los sí/no) o `SKIPPED`. */
+export type HabitDayValue = number | typeof SKIPPED;
+
+/** Registro por hábito y día: clave `habitId|YYYY-MM-DD`. */
+export type LogIndex = Map<string, HabitDayValue>;
 
 // ─────────────────────────────────────────────────────────────
 // Días de calendario
@@ -70,8 +86,15 @@ export function logKey(habitId: string, dayKey: string): string {
 
 export function indexLogs(logs: HabitLogLike[]): LogIndex {
   const index: LogIndex = new Map();
-  for (const log of logs) index.set(logKey(log.habit_id, log.log_date), Number(log.value));
+  for (const log of logs) {
+    index.set(logKey(log.habit_id, log.log_date), log.skipped ? SKIPPED : Number(log.value));
+  }
   return index;
+}
+
+/** Fila que se guarda en `habit_logs` para un valor del tracker. */
+export function logRowOf(value: HabitDayValue): { value: number; skipped: boolean } {
+  return value === SKIPPED ? { value: 0, skipped: true } : { value, skipped: false };
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -87,9 +110,24 @@ export function isEvaluableDay(habit: HabitLike, dayKey: string, now: Date): boo
   return habit.schedule_days.includes(parseDayKey(dayKey).getDay());
 }
 
-/** Cumplimiento 0–1 de un valor registrado. Sin registro = 0. */
-export function completionOf(habit: Pick<HabitLike, 'kind' | 'target_value'>, value: number | undefined): number {
-  if (value === undefined || !Number.isFinite(value) || value <= 0) return 0;
+export function isSkipped(habit: Pick<HabitLike, 'id'>, index: LogIndex, dayKey: string): boolean {
+  return index.get(logKey(habit.id, dayKey)) === SKIPPED;
+}
+
+/**
+ * El día cuenta en métricas y rachas: es evaluable y no está en N/A. Los días
+ * en N/A se tratan como no programados: ni a favor ni en contra.
+ */
+export function countsOnDay(habit: HabitLike, index: LogIndex, dayKey: string, now: Date): boolean {
+  return isEvaluableDay(habit, dayKey, now) && !isSkipped(habit, index, dayKey);
+}
+
+/** Cumplimiento 0–1 de un valor registrado. Sin registro o en N/A = 0. */
+export function completionOf(
+  habit: Pick<HabitLike, 'kind' | 'target_value'>,
+  value: HabitDayValue | undefined
+): number {
+  if (value === undefined || value === SKIPPED || !Number.isFinite(value) || value <= 0) return 0;
   if (habit.kind === 'boolean') return value >= 1 ? 1 : 0;
   const target = habit.target_value ?? 0;
   if (target <= 0) return 0;
@@ -104,7 +142,7 @@ export function isDayCompleted(habit: HabitLike, index: LogIndex, dayKey: string
   return dayCompletion(habit, index, dayKey) >= 1;
 }
 
-/** Promedio de los hábitos evaluables ese día; null si no hay ninguno. */
+/** Promedio de los hábitos que cuentan ese día; null si no hay ninguno. */
 export function dailyCompletion(
   habits: HabitLike[],
   index: LogIndex,
@@ -114,7 +152,7 @@ export function dailyCompletion(
   let sum = 0;
   let count = 0;
   for (const habit of habits) {
-    if (!isEvaluableDay(habit, dayKey, now)) continue;
+    if (!countsOnDay(habit, index, dayKey, now)) continue;
     sum += dayCompletion(habit, index, dayKey);
     count += 1;
   }
@@ -122,9 +160,9 @@ export function dailyCompletion(
 }
 
 export interface PeriodTotals {
-  /** Suma de cumplimientos de los días evaluables. */
+  /** Suma de cumplimientos de los días que cuentan (evaluables y no N/A). */
   sum: number;
-  /** Número de pares (hábito, día) evaluables. */
+  /** Número de pares (hábito, día) que cuentan. */
   days: number;
   /** sum ÷ days; null si no hubo nada que evaluar. */
   ratio: number | null;
@@ -142,7 +180,7 @@ export function periodCompletion(
   let days = 0;
   for (const key of dayKeysBetween(from, to)) {
     for (const habit of habits) {
-      if (!isEvaluableDay(habit, key, now)) continue;
+      if (!countsOnDay(habit, index, key, now)) continue;
       sum += dayCompletion(habit, index, key);
       days += 1;
     }
@@ -165,14 +203,77 @@ export function weekRange(now: Date): DateRange {
   return { from, to: addDays(from, 6) };
 }
 
-export function monthRange(now: Date): DateRange {
-  const from = startOfLocalMonth(now);
-  return { from, to: new Date(from.getFullYear(), from.getMonth() + 1, 0) };
+/**
+ * Años de hábitos que no empiezan el 1 de enero: año → primer día (clave
+ * local). Los días entre ese inicio y el 31 de diciembre anterior cuentan
+ * como enero de ese año y no como diciembre del anterior.
+ *
+ * - 2027: «borrón y cuenta nueva» del lunes 28/12/2026. Ese día es el primer
+ *   día de 2027; enero de 2027 va del 28/12/2026 al 31/01/2027 y diciembre
+ *   de 2026 termina el domingo 27. Los registros anteriores se borraron
+ *   (supabase/migrations/015_habits_fresh_start_2027.sql).
+ */
+export const HABIT_YEAR_STARTS: Readonly<Record<number, string>> = {
+  2027: '2026-12-28',
+};
+
+/** Primer día del año de hábitos `year`. */
+export function habitYearStart(year: number): Date {
+  const key = HABIT_YEAR_STARTS[year];
+  return key ? parseDayKey(key) : new Date(year, 0, 1);
 }
 
+/** Primer día del mes `month` (0–11, se normaliza fuera de rango) del año de hábitos. */
+function habitMonthStart(year: number, month: number): Date {
+  const first = new Date(year, month, 1);
+  return first.getMonth() === 0 ? habitYearStart(first.getFullYear()) : first;
+}
+
+export interface HabitPeriod {
+  /** Año de hábitos. */
+  year: number;
+  /** 0–11 dentro de ese año. */
+  month: number;
+}
+
+/**
+ * Año y mes de hábitos al que pertenece un día. Coincide con el calendario
+ * salvo cerca de un inicio de `HABIT_YEAR_STARTS`: el 28/12/2026 es enero
+ * de 2027.
+ */
+export function habitPeriodOf(date: Date): HabitPeriod {
+  const key = localDayKey(date);
+  const year = date.getFullYear();
+  if (key >= localDayKey(habitYearStart(year + 1))) return { year: year + 1, month: 0 };
+  if (key < localDayKey(habitYearStart(year))) return { year: year - 1, month: 11 };
+  return { year, month: date.getMonth() };
+}
+
+/**
+ * Mes `month` (0–11; fuera de rango se normaliza: −1 es diciembre del año
+ * anterior) del año de hábitos `year`.
+ */
+export function habitMonthRange(year: number, month: number): DateRange {
+  return {
+    from: habitMonthStart(year, month),
+    to: addDays(habitMonthStart(year, month + 1), -1),
+  };
+}
+
+/** Mes de hábitos que contiene `now`. */
+export function monthRange(now: Date): DateRange {
+  const p = habitPeriodOf(now);
+  return habitMonthRange(p.year, p.month);
+}
+
+/** Año de hábitos `year` completo. */
+export function habitYearRange(year: number): DateRange {
+  return { from: habitYearStart(year), to: addDays(habitYearStart(year + 1), -1) };
+}
+
+/** Año de hábitos que contiene `now`. */
 export function yearRange(now: Date): DateRange {
-  const from = startOfLocalYear(now);
-  return { from, to: new Date(from.getFullYear(), 11, 31) };
+  return habitYearRange(habitPeriodOf(now).year);
 }
 
 export interface PeriodSummary {
@@ -209,11 +310,12 @@ export function summarizeHabits(habits: HabitLike[], index: LogIndex, now: Date)
   const week = weekRange(now);
   const prevWeekFrom = addDays(week.from, -7);
 
-  const month = monthRange(now);
-  const prevMonth = monthRange(new Date(month.from.getFullYear(), month.from.getMonth() - 1, 1));
+  const period = habitPeriodOf(now);
+  const month = habitMonthRange(period.year, period.month);
+  const prevMonth = habitMonthRange(period.year, period.month - 1);
 
-  const year = yearRange(now);
-  const prevYear = yearRange(new Date(year.from.getFullYear() - 1, 0, 1));
+  const year = habitYearRange(period.year);
+  const prevYear = habitYearRange(period.year - 1);
 
   const ratio = (r: DateRange) => periodCompletion(habits, index, r.from, r.to, now).ratio;
 
@@ -243,9 +345,9 @@ export function habitRangeCompletion(
 // ─────────────────────────────────────────────────────────────
 
 /**
- * Días evaluables cumplidos seguidos hasta hoy. Un día no programado no rompe
- * la racha (simplemente no cuenta). Hoy, si aún no está cumplido, tampoco la
- * rompe: el día no ha terminado.
+ * Días evaluables cumplidos seguidos hasta hoy. Un día no programado o en N/A
+ * no rompe la racha (simplemente no cuenta). Hoy, si aún no está cumplido,
+ * tampoco la rompe: el día no ha terminado.
  */
 export function currentStreak(habit: HabitLike, index: LogIndex, now: Date): number {
   let streak = 0;
@@ -253,7 +355,7 @@ export function currentStreak(habit: HabitLike, index: LogIndex, now: Date): num
   for (let d = startOfLocalDay(now); ; d = addDays(d, -1)) {
     const key = localDayKey(d);
     if (key < habit.start_date) break;
-    if (!isEvaluableDay(habit, key, now)) continue;
+    if (!countsOnDay(habit, index, key, now)) continue;
     if (isDayCompleted(habit, index, key)) streak += 1;
     else if (key !== todayKey) break;
   }
@@ -266,7 +368,7 @@ export function bestStreak(habit: HabitLike, index: LogIndex, now: Date): number
   let run = 0;
   const todayKey = localDayKey(now);
   for (const key of dayKeysBetween(parseDayKey(habit.start_date), now)) {
-    if (!isEvaluableDay(habit, key, now)) continue;
+    if (!countsOnDay(habit, index, key, now)) continue;
     if (isDayCompleted(habit, index, key)) {
       run += 1;
       best = Math.max(best, run);
@@ -313,9 +415,11 @@ export const WEEKDAY_LETTERS = ['D', 'L', 'M', 'M', 'J', 'V', 'S'] as const;
 
 export interface TrackerDay extends MonthDay {
   /**
-   * True en los días del mes anterior que se anteponen para que la semana en
-   * curso empiece completa (ver `trackerDays`). Son celdas normales: se
-   * marcan y guardan con su fecha real.
+   * True en los días que no son del mes de calendario visible: los del mes
+   * anterior que se anteponen para que la semana en curso empiece completa
+   * (ver `trackerDays`) y los de diciembre que un inicio de
+   * `HABIT_YEAR_STARTS` mete en enero. Son celdas normales: se marcan y
+   * guardan con su fecha real.
    */
   outside: boolean;
 }
@@ -330,35 +434,46 @@ export interface TrackerGrid {
   anchorKey: string | null;
 }
 
+function trackerDay(date: Date, month: number): TrackerDay {
+  return {
+    key: localDayKey(date),
+    date,
+    day: date.getDate(),
+    weekday: date.getDay(),
+    outside: date.getMonth() !== month,
+  };
+}
+
 /**
- * Días de la cuadrícula del tracker para el mes `month` (0–11) de `year`.
+ * Días de la cuadrícula del tracker para el mes de hábitos `month` (0–11)
+ * de `year` (ver `habitMonthRange`: enero de 2027 empieza el 28/12/2026).
  *
  * En el mes en curso, la primera columna visible debe ser el domingo de la
  * semana actual. Si ese domingo cae en el mes anterior (p. ej. el martes
  * 01/12/2026 → domingo 29/11), se anteponen los días desde ese domingo hasta
  * el fin del mes anterior, para que la semana se vea entera.
+ *
+ * Excepción: un año de `HABIT_YEAR_STARTS` no antepone días de antes de su
+ * inicio, porque lo anterior quedó cerrado con el borrón. Ahí el ancla es el
+ * primer día del año.
  */
 export function trackerDays(year: number, month: number, now: Date): TrackerGrid {
-  const base: TrackerDay[] = monthDays(year, month).map((d) => ({ ...d, outside: false }));
-  const isCurrentMonth = now.getFullYear() === year && now.getMonth() === month;
+  const range = habitMonthRange(year, month);
+  const base = dayKeysBetween(range.from, range.to).map((key) => trackerDay(parseDayKey(key), month));
+  const current = habitPeriodOf(now);
+  const isCurrentMonth = current.year === year && current.month === month;
   if (!isCurrentMonth) return { days: base, anchorKey: null };
 
   const weekStart = startOfLocalWeek(now);
-  const anchorKey = localDayKey(weekStart);
   const firstKey = base[0].key;
-  if (anchorKey >= firstKey) return { days: base, anchorKey };
+  if (localDayKey(weekStart) >= firstKey) return { days: base, anchorKey: localDayKey(weekStart) };
+  if (month === 0 && HABIT_YEAR_STARTS[year]) return { days: base, anchorKey: firstKey };
 
   const before: TrackerDay[] = [];
   for (let date = weekStart; localDayKey(date) < firstKey; date = addDays(date, 1)) {
-    before.push({
-      key: localDayKey(date),
-      date,
-      day: date.getDate(),
-      weekday: date.getDay(),
-      outside: true,
-    });
+    before.push({ ...trackerDay(date, month), outside: true });
   }
-  return { days: [...before, ...base], anchorKey };
+  return { days: [...before, ...base], anchorKey: localDayKey(weekStart) };
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -385,11 +500,11 @@ export function chartSeries(
   now: Date
 ): ChartPoint[] {
   if (range === 'year') {
-    const year = now.getFullYear();
+    const year = habitPeriodOf(now).year;
     let sum = 0;
     let days = 0;
     return MONTH_SHORT.map((label, month) => {
-      const r = monthRange(new Date(year, month, 1));
+      const r = habitMonthRange(year, month);
       const totals = periodCompletion(habits, index, r.from, r.to, now);
       sum += totals.sum;
       days += totals.days;
@@ -429,13 +544,13 @@ export interface HabitHeatmapDay {
   date: Date;
   /** Cumplimiento del día; null si no había nada evaluable. */
   value: number | null;
-  /** Fuera del año en curso, antes del inicio del tracker o en el futuro. */
+  /** Fuera del año de hábitos en curso, antes del inicio del tracker o en el futuro. */
   inactive: boolean;
 }
 
 /**
- * Semanas (domingo a sábado) que cubren el año de `now`, una columna por
- * semana, como `heatmapWeeks` de lib/stats.ts.
+ * Semanas (domingo a sábado) que cubren el año de hábitos de `now`, una
+ * columna por semana, como `heatmapWeeks` de lib/stats.ts.
  */
 export function habitYearHeatmap(
   habits: HabitLike[],

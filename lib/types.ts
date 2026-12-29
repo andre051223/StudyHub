@@ -228,8 +228,10 @@ export interface HabitLog {
   user_id: string;
   /** Día de calendario local `YYYY-MM-DD`, nunca un instante. */
   log_date: string;
-  /** En hábitos `boolean`: 1 cumplido, 0 no. */
+  /** En hábitos `boolean`: 1 cumplido, 0 no. Siempre 0 si `skipped`. */
   value: number;
+  /** N/A: día de descanso o imprevisto; no cuenta para rachas ni porcentajes (migración 016). */
+  skipped: boolean;
   created_at: string;
   updated_at: string;
 }

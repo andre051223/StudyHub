@@ -11,13 +11,15 @@ import {
   currentStreak,
   dailyCompletion,
   formatPercent,
+  habitMonthRange,
   habitRangeCompletion,
   isEvaluableDay,
   logKey,
-  monthRange,
   parseDayKey,
   periodCompletion,
+  SKIPPED,
   WEEKDAY_LETTERS,
+  type HabitDayValue,
   type LogIndex,
   type TrackerDay,
 } from '@/lib/habits';
@@ -33,6 +35,7 @@ interface Props {
   allHabits: Habit[];
   index: LogIndex;
   now: Date;
+  /** Año y mes (0–11) de hábitos visibles (ver habitMonthRange). */
   year: number;
   month: number;
   /**
@@ -50,7 +53,7 @@ interface Props {
   onPrevMonth: () => void;
   onNextMonth: () => void;
   onToday: () => void;
-  onSetValue: (habit: Habit, dayKey: string, value: number) => void;
+  onSetValue: (habit: Habit, dayKey: string, value: HabitDayValue) => void;
 }
 
 interface PopoverState {
@@ -66,6 +69,11 @@ interface PopoverState {
  * `aria-disabled`, para que la navegación con flechas no salte huecos). La
  * cuadrícula usa *roving tabindex*: solo una celda entra en el orden de
  * tabulación y las flechas mueven el foco dentro.
+ *
+ * Una casilla sí/no rota con cada toque: sin marcar → cumplido → N/A → sin
+ * marcar. En las cuantitativas el N/A está en el popover. N/A es un día de
+ * descanso o imprevisto: no cuenta para la racha ni para los porcentajes
+ * (`countsOnDay` en lib/habits.ts).
  *
  * En el mes en curso, la primera columna visible junto a «Hábito» es el
  * domingo de la semana actual (`anchorKey`): el contenedor se desplaza hasta
@@ -88,9 +96,9 @@ export function HabitTracker({
   onToday,
   onSetValue,
 }: Props) {
-  // «Mes» y su porcentaje siguen midiendo solo el mes visible, aunque la
-  // cuadrícula incluya días del anterior.
-  const range = useMemo(() => monthRange(new Date(year, month, 1)), [year, month]);
+  // «Mes» y su porcentaje miden el mes de hábitos visible (enero de 2027
+  // incluye del 28 al 31 de diciembre), no los días antepuestos de la semana.
+  const range = useMemo(() => habitMonthRange(year, month), [year, month]);
   const todayKey = localDayKey(now);
   const tableRef = useRef<HTMLTableElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -162,7 +170,7 @@ export function HabitTracker({
   function handleActivate(habit: Habit, dayKey: string, el: HTMLElement) {
     if (habit.kind === 'boolean') {
       const current = index.get(logKey(habit.id, dayKey)) ?? 0;
-      onSetValue(habit, dayKey, current >= 1 ? 0 : 1);
+      onSetValue(habit, dayKey, current === SKIPPED ? 0 : current >= 1 ? SKIPPED : 1);
       return;
     }
     setPopover({ habit, dayKey, anchor: el.getBoundingClientRect() });
@@ -295,6 +303,7 @@ export function HabitTracker({
                     const locked = d.key < floorKey;
                     const evaluable = !locked && isEvaluableDay(habit, d.key, now);
                     const value = index.get(logKey(habit.id, d.key));
+                    const skipped = evaluable && value === SKIPPED;
                     const completion = completionOf(habit, value);
                     const done = completion >= 1;
                     const label = cellLabel(habit, d.date, value, evaluable, locked, d.key > todayKey);
@@ -321,6 +330,7 @@ export function HabitTracker({
                               : 'cursor-not-allowed',
                             locked && 'opacity-40 bg-[var(--color-gray-light)]',
                             !evaluable && !locked && 'opacity-60',
+                            skipped && 'border-dashed bg-[var(--color-gray-light)]',
                             d.key === todayKey && evaluable && 'ring-1 ring-[var(--color-primary)]'
                           )}
                         >
@@ -337,6 +347,10 @@ export function HabitTracker({
                           )}
                           {locked ? (
                             <Lock size={10} className="text-[var(--color-gray-mid)]" aria-hidden />
+                          ) : skipped ? (
+                            <span className="text-[9px] font-semibold tracking-tight text-[var(--color-text-soft)]" aria-hidden>
+                              N/A
+                            </span>
                           ) : done ? (
                             <Check size={15} className="relative text-white" strokeWidth={3} aria-hidden />
                           ) : !evaluable ? (
@@ -382,6 +396,12 @@ export function HabitTracker({
         </table>
       </div>
 
+      <p className="px-5 pb-4 text-meta">
+        Toca una casilla para marcarla. Usa <span className="font-semibold">N/A</span> en los días de descanso
+        o imprevistos: no cuentan para la racha ni para el porcentaje. En los hábitos sí/no, cada toque
+        cambia entre cumplido, N/A y sin marcar.
+      </p>
+
       {popover && (
         <HabitQuantityPopover
           habit={popover.habit}
@@ -399,7 +419,7 @@ export function HabitTracker({
 function cellLabel(
   habit: Habit,
   date: Date,
-  value: number | undefined,
+  value: HabitDayValue | undefined,
   evaluable: boolean,
   locked: boolean,
   future: boolean
@@ -408,6 +428,7 @@ function cellLabel(
   const base = `${habit.name}, ${day}`;
   if (locked) return `${base}: antes del inicio del tracker`;
   if (!evaluable) return `${base}: ${future ? 'día futuro' : 'no programado'}`;
+  if (value === SKIPPED) return `${base}: N/A, no cuenta para la racha`;
   if (habit.kind === 'boolean') return `${base}: ${(value ?? 0) >= 1 ? 'cumplido' : 'sin marcar'}`;
   const unit = habit.unit ? ` ${habit.unit}` : '';
   return `${base}: ${formatHabitValue(value ?? 0)} de ${formatHabitValue(habit.target_value ?? 0)}${unit}`;

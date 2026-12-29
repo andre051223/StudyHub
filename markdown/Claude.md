@@ -313,7 +313,8 @@ StudyHub/
                                       # 006_task_sessions · 007_global_search · 008_onboarding
                                       # 009_study_insights · 010_habits · 011_notebooks
                                       # 012_profile_f1 · 013_note_canvas_width
-                                      # 014_remove_profile_f1
+                                      # 014_remove_profile_f1 · 015_habits_fresh_start_2027
+                                      # 016_habit_logs_skipped
 ```
 
 > Nota: **no hay `tailwind.config.ts`** (Tailwind v4 se configura vía `@theme` en
@@ -455,14 +456,29 @@ Igual que `lib/stats.ts`: funciones puras que reciben `now`, con `lib/habits.tes
   «Esta semana» de las estadísticas, la agenda, `weekRange()`/`chartSeries()` de hábitos y los
   dos mapas de calor (filas de domingo a sábado). Ningún consumidor calcula el inicio de
   semana por su cuenta. `schedule_days` no cambió: 0 ya era domingo.
+- **Año de hábitos** (`HABIT_YEAR_STARTS`, `habitPeriodOf`, `habitMonthRange`,
+  `habitYearRange`): un año de hábitos empieza el 1 de enero salvo los de
+  `HABIT_YEAR_STARTS`. **2027 empieza el lunes 28/12/2026** («borrón y cuenta nueva»):
+  enero de 2027 va del 28/12/2026 al 31/01/2027 y diciembre de 2026 acaba el 27. Los
+  registros anteriores se borraron y los `start_date` se movieron al 28/12/2026
+  (`015_habits_fresh_start_2027.sql`). Tracker, tarjetas, gráfica y mapa de calor usan
+  `monthRange`/`yearRange`/`habitPeriodOf`, nunca `getFullYear()`/`getMonth()` de `now`.
 - **Cuadrícula del tracker** (`trackerDays(year, month, now)`): en el mes en curso devuelve
   `anchorKey`, el domingo de la semana actual, y si ese domingo cae en el mes anterior
   antepone esos días (`outside: true`; p. ej. el 01/12/2026 se ven el 29/11 y el 30/11).
   `HabitTracker` desplaza el scroll para dejar esa columna junto a «Hábito» al montar y con
   «Hoy». Los días antepuestos son celdas normales; la columna «Mes» sigue midiendo solo el
-  mes visible (`monthRange`). En los demás meses la cuadrícula empieza en el día 1.
-- **Rachas** (`currentStreak`, `bestStreak`): solo días evaluables; un día no programado no
-  rompe la racha.
+  mes de hábitos visible (`habitMonthRange`). En los demás meses la cuadrícula empieza en el
+  primer día del mes de hábitos (enero de 2027: el 28/12/2026, con esos 4 días marcados
+  `outside`). Un año de `HABIT_YEAR_STARTS` no antepone días de antes de su inicio.
+- **N/A** (`SKIPPED`, `countsOnDay`): un día evaluable marcado como N/A (`skipped`) se
+  trata como no programado: no rompe ni suma a la racha y queda fuera de todos los
+  porcentajes. `isEvaluableDay` solo decide si la casilla se puede marcar; las métricas usan
+  `countsOnDay`. En el `LogIndex` el N/A es el valor `SKIPPED`; `logRowOf` lo convierte en
+  la fila `{ value: 0, skipped: true }`. En el tracker, una casilla sí/no rota sin marcar →
+  cumplido → N/A → sin marcar; las cuantitativas tienen el botón N/A en el popover.
+- **Rachas** (`currentStreak`, `bestStreak`): solo días que cuentan; un día no programado o
+  en N/A no rompe la racha.
 - `log_date` es una fecha de calendario (`date`), nunca `timestamptz`, y se agrupa con
   `localDayKey()`. Hay test de la regresión de las 19:30 en Colombia.
 
@@ -757,8 +773,10 @@ cuaderno padre sea del usuario.
 
 **`habit_logs`** — *migración 010*: `id`, `habit_id` (FK, CASCADE), `user_id`, `log_date`
 (**`date`**, día de calendario local, nunca `timestamptz`), `value` (numeric ≥ 0; 1 o 0 en
-los sí/no), `created_at`, `updated_at`. `UNIQUE (habit_id, log_date)` permite el `upsert`
-idempotente. RLS comprueba que el hábito sea del usuario.
+los sí/no), `skipped` (*migración 016*: N/A, día de descanso o imprevisto; CHECK
+`habit_logs_skipped_zero`: con `skipped` el valor es 0), `created_at`, `updated_at`.
+`UNIQUE (habit_id, log_date)` permite el `upsert` idempotente. RLS comprueba que el hábito
+sea del usuario.
 
 Índice full-text español: `notes_search_idx` GIN sobre `to_tsvector('spanish', title || ' ' || content_text)`.
 Bucket de Storage **`notes-images`** (público) para imágenes de notas, con políticas de

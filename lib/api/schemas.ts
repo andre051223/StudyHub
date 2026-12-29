@@ -379,15 +379,25 @@ export const reorderHabitsSchema = z.object({
     .max(200, 'Demasiados hábitos.'),
 });
 
-/** Marcar un día. Va directo a Supabase con upsert sobre (habit_id, log_date). */
-export const upsertHabitLogSchema = z.object({
-  habit_id: uuid,
-  log_date: dayKeySchema,
-  value: z
-    .number('El valor debe ser un número.')
-    .min(0, 'El valor no puede ser negativo.')
-    .max(HABIT_MAX_VALUE, 'El valor es demasiado grande.'),
-});
+/**
+ * Marcar un día. Va directo a Supabase con upsert sobre (habit_id, log_date).
+ * `skipped` es el N/A; replica el CHECK `habit_logs_skipped_zero`: un día en
+ * N/A guarda valor 0.
+ */
+export const upsertHabitLogSchema = z
+  .object({
+    habit_id: uuid,
+    log_date: dayKeySchema,
+    value: z
+      .number('El valor debe ser un número.')
+      .min(0, 'El valor no puede ser negativo.')
+      .max(HABIT_MAX_VALUE, 'El valor es demasiado grande.'),
+    skipped: z.boolean().default(false),
+  })
+  .refine((log) => !log.skipped || log.value === 0, {
+    message: 'Un día en N/A no lleva valor.',
+    path: ['value'],
+  });
 
 // ─────────────────────────────────────────────────────────────
 // Búsqueda global

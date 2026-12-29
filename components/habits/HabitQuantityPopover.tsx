@@ -3,6 +3,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Minus, Plus } from 'lucide-react';
 import type { Habit } from '@/lib/types';
+import { SKIPPED, type HabitDayValue } from '@/lib/habits';
+import { cn } from '@/lib/utils';
 import { formatHabitValue } from './habitIcons';
 
 interface Props {
@@ -10,22 +12,26 @@ interface Props {
   dayLabel: string;
   /** Posición de la celda que lo abrió, en coordenadas de la ventana. */
   anchor: DOMRect;
-  value: number;
-  onChange: (value: number) => void;
+  /** Valor del día o `SKIPPED` si está en N/A. */
+  value: HabitDayValue;
+  onChange: (value: HabitDayValue) => void;
   onClose: () => void;
 }
 
 const WIDTH = 240;
-const HEIGHT = 140;
+const HEIGHT = 190;
 const MAX_VALUE = 100000;
 
 /**
  * Control pequeño para escribir el valor de un hábito cuantitativo: − / campo
- * / +. Es `position: fixed` porque la cuadrícula tiene scroll propio y un
+ * / +, y el botón N/A (descanso o imprevisto: el día no cuenta). Escribir un
+ * valor quita el N/A. Es `position: fixed` porque la cuadrícula tiene scroll propio y un
  * popover absoluto quedaría recortado por él.
  */
-export function HabitQuantityPopover({ habit, dayLabel, anchor, value, onChange, onClose }: Props) {
-  const [draft, setDraft] = useState(draftOf(value));
+export function HabitQuantityPopover({ habit, dayLabel, anchor, value: stored, onChange, onClose }: Props) {
+  const skipped = stored === SKIPPED;
+  const value = skipped ? 0 : stored;
+  const [draft, setDraft] = useState(skipped ? '' : draftOf(value));
   const inputRef = useRef<HTMLInputElement>(null);
   const titleId = `habit-qty-${habit.id}`;
 
@@ -41,17 +47,29 @@ export function HabitQuantityPopover({ habit, dayLabel, anchor, value, onChange,
   function commit(next: number) {
     const clean = Math.min(MAX_VALUE, Math.max(0, Math.round(next * 100) / 100));
     setDraft(draftOf(clean));
-    if (clean !== value) onChange(clean);
+    if (clean !== value || skipped) onChange(clean);
+  }
+
+  function toggleSkipped() {
+    if (skipped) {
+      setDraft(draftOf(0));
+      onChange(0);
+    } else {
+      setDraft('');
+      onChange(SKIPPED);
+    }
   }
 
   function commitDraft() {
     // «1,5» (coma decimal) y «1.5» valen lo mismo; con coma, los puntos son
     // separadores de miles («1.000,5»).
     const text = draft.trim();
+    // En N/A el campo está vacío: cerrarlo sin escribir no quita el N/A.
+    if (skipped && text === '') return;
     const normalized = text.includes(',') ? text.replace(/\./g, '').replace(',', '.') : text;
     const parsed = normalized === '' ? 0 : Number(normalized);
     if (Number.isFinite(parsed)) commit(parsed);
-    else setDraft(draftOf(value));
+    else setDraft(skipped ? '' : draftOf(value));
   }
 
   // Debajo de la celda si cabe; si no, encima. Siempre dentro de la ventana.
@@ -99,6 +117,7 @@ export function HabitQuantityPopover({ habit, dayLabel, anchor, value, onChange,
             ref={inputRef}
             inputMode="decimal"
             value={draft}
+            placeholder={skipped ? 'N/A' : undefined}
             onChange={(e) => setDraft(e.target.value)}
             onBlur={commitDraft}
             onKeyDown={(e) => {
@@ -119,10 +138,32 @@ export function HabitQuantityPopover({ habit, dayLabel, anchor, value, onChange,
             <Plus size={16} />
           </button>
         </div>
-        <p className="text-meta mt-2">
-          Meta: {formatHabitValue(target)}
-          {unit ? ` ${unit}` : ''} · {pct} %
-        </p>
+        <div className="flex items-center justify-between gap-2 mt-2">
+          <p className="text-meta">
+            {skipped ? (
+              'No cuenta para la racha'
+            ) : (
+              <>
+                Meta: {formatHabitValue(target)}
+                {unit ? ` ${unit}` : ''} · {pct} %
+              </>
+            )}
+          </p>
+          <button
+            type="button"
+            onClick={toggleSkipped}
+            aria-pressed={skipped}
+            title="Día de descanso o imprevisto: no cuenta para la racha ni para el porcentaje"
+            className={cn(
+              'h-8 px-3 shrink-0 rounded-lg text-xs font-semibold border transition-colors',
+              skipped
+                ? 'border-[var(--color-text-soft)] bg-[var(--color-gray-light)] text-[var(--color-text)]'
+                : 'border-dashed border-[var(--color-gray-border)] text-[var(--color-text-soft)] hover:bg-[var(--color-gray-light)]'
+            )}
+          >
+            {skipped ? 'Quitar N/A' : 'N/A'}
+          </button>
+        </div>
       </div>
     </>
   );
