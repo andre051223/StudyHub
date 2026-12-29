@@ -461,6 +461,33 @@ describe('borrón y cuenta nueva: 2027 empieza el lunes 28/12/2026', () => {
     expect(periodCompletion([h], all, monthRange(new Date(2027, 0, 15)).from, new Date(2027, 0, 31), feb).days).toBe(35);
   });
 
+  it('«Esta semana» empieza el lunes 28 y no arrastra el domingo 27', () => {
+    expect(weekRange(FRESH)).toEqual({ from: new Date(2026, 11, 28), to: new Date(2027, 0, 2) });
+    // El domingo 27 cierra 2026 en su propia semana de un día.
+    expect(weekRange(new Date(2026, 11, 27, 12, 0))).toEqual({
+      from: new Date(2026, 11, 27),
+      to: new Date(2026, 11, 27),
+    });
+    expect(weekRange(new Date(2027, 0, 3, 12, 0)).from).toEqual(new Date(2027, 0, 3));
+  });
+
+  it('con hábitos que empezaron antes del borrón, hoy cumplido = semana al 100 %', () => {
+    // Captura del 28/12/2026: dos hábitos cumplidos, uno en N/A, el domingo
+    // 27 sin registros. Antes salía 40 % (2 de 5) por contar el domingo.
+    const old = [habit({ id: 'a', start_date: '2026-11-01' }), habit({ id: 'b', start_date: '2026-11-01' }), habit({ id: 'c', start_date: '2026-11-01' })];
+    const logs = indexLogs([
+      { habit_id: 'a', log_date: '2026-12-28', value: 1 },
+      { habit_id: 'b', log_date: '2026-12-28', value: 1 },
+      { habit_id: 'c', log_date: '2026-12-28', value: 0, skipped: true },
+    ]);
+    const s = summarizeHabits(old, logs, FRESH);
+    expect(s.today.current).toBe(1);
+    expect(s.week.current).toBe(1);
+    expect(s.week.previous).toBe(0); // solo el domingo 27, sin registros
+    const series = chartSeries(old, logs, 'week', FRESH);
+    expect(series[0]).toMatchObject({ key: '2026-12-28', value: 1, average: 1 });
+  });
+
   it('la gráfica y el mapa de calor son de 2027', () => {
     const year = chartSeries([h], index, 'year', FRESH);
     expect(year[0]).toMatchObject({ key: '2027-01', value: 1 });

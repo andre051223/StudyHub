@@ -197,10 +197,24 @@ export interface DateRange {
   to: Date;
 }
 
-/** Semana de domingo a sábado que contiene `now`. */
+/**
+ * Semana de domingo a sábado que contiene `now`.
+ *
+ * Una semana no cruza un inicio de `HABIT_YEAR_STARTS`: el borrón la parte
+ * en dos. El lunes 28/12/2026 la semana va del 28 al sábado 02/01/2027, y el
+ * domingo 27 queda solo en la suya (la última de 2026). Así ningún día de
+ * antes del borrón cuenta en «Esta semana».
+ */
 export function weekRange(now: Date): DateRange {
   const from = startOfLocalWeek(now);
-  return { from, to: addDays(from, 6) };
+  const to = addDays(from, 6);
+  const fromKey = localDayKey(from);
+  const toKey = localDayKey(to);
+  const fresh = Object.values(HABIT_YEAR_STARTS).find((key) => key > fromKey && key <= toKey);
+  if (!fresh) return { from, to };
+  return localDayKey(now) >= fresh
+    ? { from: parseDayKey(fresh), to }
+    : { from, to: addDays(parseDayKey(fresh), -1) };
 }
 
 /**
@@ -308,7 +322,9 @@ export function summarizeHabits(habits: HabitLike[], index: LogIndex, now: Date)
   const yesterdayKey = localDayKey(addDays(startOfLocalDay(now), -1));
 
   const week = weekRange(now);
-  const prevWeekFrom = addDays(week.from, -7);
+  // La semana que acaba justo antes: la completa anterior, o el trozo previo
+  // al borrón si esta semana lo cruza.
+  const prevWeek = weekRange(addDays(week.from, -1));
 
   const period = habitPeriodOf(now);
   const month = habitMonthRange(period.year, period.month);
@@ -324,7 +340,7 @@ export function summarizeHabits(habits: HabitLike[], index: LogIndex, now: Date)
       dailyCompletion(habits, index, todayKey, now),
       dailyCompletion(habits, index, yesterdayKey, now)
     ),
-    week: compare(ratio(week), ratio({ from: prevWeekFrom, to: addDays(prevWeekFrom, 6) })),
+    week: compare(ratio(week), ratio(prevWeek)),
     month: compare(ratio(month), ratio(prevMonth)),
     year: compare(ratio(year), ratio(prevYear)),
   };
@@ -521,13 +537,10 @@ export function chartSeries(
   const weekCache = new Map<string, number | null>();
   return dayKeysBetween(r.from, r.to).map((key) => {
     const date = parseDayKey(key);
-    const weekFrom = startOfLocalWeek(date);
-    const weekKey = localDayKey(weekFrom);
+    const week = weekRange(date);
+    const weekKey = localDayKey(week.from);
     if (!weekCache.has(weekKey)) {
-      weekCache.set(
-        weekKey,
-        periodCompletion(habits, index, weekFrom, addDays(weekFrom, 6), now).ratio
-      );
+      weekCache.set(weekKey, periodCompletion(habits, index, week.from, week.to, now).ratio);
     }
     const value = dailyCompletion(habits, index, key, now);
     return {
